@@ -27,6 +27,7 @@
                 <th>Route (From - To)</th>
                 <th>Shift</th>
                 <th>Travels</th>
+                <th>Residence / Gate Pass</th>
                 <th>Photo</th>
                 <th>Screenshot</th>
                 <th>Status</th>
@@ -44,6 +45,12 @@
                 <td>{{ req['From Destination'] }}<br>↓<br>{{ req['To Destination'] }}</td>
                 <td>{{ req['Shift'] }}</td>
                 <td>{{ req['Number of travels'] }}</td>
+                <td>
+                    <strong>{{ req['Residence Type'] }}</strong>
+                    {% if req['Gate Pass URL'] %}
+                        <br><a href="{{ req['Gate Pass URL'] }}" target="_blank">View Gate Pass (PDF)</a>
+                    {% endif %}
+                </td>
                 <td>
                     {% if req['Passenger Photo URL'] %}
                         <a href="{{ req['Passenger Photo URL'] }}" target="_blank">View Photo</a>
