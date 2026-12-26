@@ -11,7 +11,7 @@
         label { display: block; font-weight: bold; margin-bottom: 5px; }
         input, select { width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; background-color: white; font-size: 14px; }
         .locked-input { background-color: #e9ecef; cursor: not-allowed; }
-        .city-dropdown { display: none; margin-top: 8px; }
+        .conditional-field { display: none; margin-top: 8px; }
         button { background-color: #002b5b; color: white; padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; width: 100%; font-size: 16px; }
         .payment-link-btn {
             display: block;
@@ -33,29 +33,122 @@
         .Rejected { background-color: #d9534f; }
         .Expired { background-color: #6c757d; }
         .shift-notice { margin-top: 10px; padding: 10px; background-color: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 4px; font-size: 14px; }
+
+        /* Live Clock Banner */
+        .live-clock-card {
+            background: linear-gradient(135deg, #002b5b, #004080);
+            color: #fff;
+            padding: 12px 15px;
+            border-radius: 6px 6px 0 0;
+            margin-top: 15px;
+            text-align: center;
+        }
+        .live-clock-header {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+            opacity: 0.9;
+        }
+        .live-dot {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            background: #2ecc71;
+            border-radius: 50%;
+            box-shadow: 0 0 8px #2ecc71;
+            animation: pulse 1s infinite;
+        }
+        .live-clock-time {
+            font-family: 'Courier New', monospace;
+            font-size: 24px;
+            font-weight: bold;
+            letter-spacing: 1.5px;
+            margin: 4px 0 2px 0;
+        }
+        .live-clock-date {
+            font-size: 12px;
+            opacity: 0.85;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.35; transform: scale(0.8); }
+        }
+
+        /* Anti-Screenshot & Watermark Layers */
         .pass-wrapper {
             position: relative;
-            margin-top: 15px;
+            overflow: hidden;
             user-select: none;
             -webkit-user-select: none;
             -webkit-touch-callout: none;
+            border-radius: 0 0 6px 6px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
         }
         .pass-wrapper img {
             width: 100%;
             height: auto;
             display: block;
-            border-radius: 6px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
             pointer-events: none;
+            transition: filter 0.15s ease;
+        }
+        .pass-wrapper.blurred img {
+            filter: blur(28px);
         }
         .pass-shield {
             position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            z-index: 10;
+            inset: 0;
+            z-index: 15;
             background: transparent;
+        }
+        .watermark-layer {
+            position: absolute;
+            inset: 0;
+            z-index: 12;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        .watermark-band {
+            white-space: nowrap;
+            font-size: 15px;
+            font-weight: bold;
+            letter-spacing: 2px;
+            color: rgba(0, 43, 91, 0.28);
+            transform: rotate(-25deg);
+            animation: slideWatermark 6s linear infinite;
+        }
+        @keyframes slideWatermark {
+            0% { transform: rotate(-25deg) translateX(-25%); }
+            50% { transform: rotate(-25deg) translateX(25%); }
+            100% { transform: rotate(-25deg) translateX(-25%); }
+        }
+        .blur-warning {
+            display: none;
+            position: absolute;
+            inset: 0;
+            z-index: 20;
+            background: rgba(0, 0, 0, 0.78);
+            color: #fff;
+            font-weight: bold;
+            font-size: 16px;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 20px;
+        }
+        .pass-wrapper.blurred .blur-warning {
+            display: flex;
+        }
+
+        /* Block Print / Save-as-PDF */
+        @media print {
+            body { display: none !important; }
         }
     </style>
 </head>
@@ -92,7 +185,7 @@
                     <option value="Parul University">Parul University</option>
                     <option value="City">City</option>
                 </select>
-                <div id="from_city_wrapper" class="city-dropdown">
+                <div id="from_city_wrapper" class="conditional-field">
                     <select id="from_city" name="from_city">
                         <option value="" disabled selected>Select City</option>
                         <option value="Nadiad">Nadiad</option>
@@ -113,7 +206,7 @@
                     <option value="Parul University">Parul University</option>
                     <option value="City">City</option>
                 </select>
-                <div id="to_city_wrapper" class="city-dropdown">
+                <div id="to_city_wrapper" class="conditional-field">
                     <select id="to_city" name="to_city">
                         <option value="" disabled selected>Select City</option>
                         <option value="Nadiad">Nadiad</option>
@@ -139,6 +232,19 @@
             <div class="form-group">
                 <label>Number of Travels</label>
                 <input type="number" name="travels" value="1" readonly required class="locked-input">
+            </div>
+
+            <div class="form-group">
+                <label>Hostelite or Outsider</label>
+                <select id="residence_type" name="residence_type" required>
+                    <option value="" disabled selected>Select Hostelite or Outsider</option>
+                    <option value="Hostelite">Hostelite</option>
+                    <option value="Outsider">Outsider</option>
+                </select>
+                <div id="gate_pass_wrapper" class="conditional-field">
+                    <label style="margin-top: 10px;">Upload Gate Pass (PDF Only)</label>
+                    <input type="file" id="gate_pass" name="gate_pass" accept="application/pdf,.pdf">
+                </div>
             </div>
 
             <div class="form-group"><label>Passenger Photo</label><input type="file" name="passenger_photo" accept="image/*" required></div>
@@ -167,8 +273,22 @@
                     
                     {% if pass['Status'] == 'Approved' %}
                         {% if pass['can_view_now'] %}
+                            <div class="live-clock-card">
+                                <div class="live-clock-header">
+                                    <span class="live-dot"></span>
+                                    <span>LIVE VERIFIED PASS (IST)</span>
+                                </div>
+                                <div class="live-clock-time">--:--:-- --</div>
+                                <div class="live-clock-date">Loading server time...</div>
+                            </div>
                             <div class="pass-wrapper" oncontextmenu="return false;">
+                                <div class="watermark-layer">
+                                    <div class="watermark-band" data-base="{{ pass['Enrollment ID'] }} • {{ pass['ID'] }}">
+                                        {{ pass['Enrollment ID'] }} • {{ pass['ID'] }}
+                                    </div>
+                                </div>
                                 <div class="pass-shield" oncontextmenu="return false;"></div>
+                                <div class="blur-warning">Screen protected.<br>Tap/focus this window to view pass.</div>
                                 <img src="/view_pass/{{ pass['ID'] }}" alt="Temporary Bus Pass" draggable="false">
                             </div>
                         {% else %}
@@ -191,6 +311,7 @@
     </div>
 
     <script>
+        // --- Destination Dropdown Logic ---
         const fromType = document.getElementById('from_dest_type');
         const toType = document.getElementById('to_dest_type');
         const fromCityWrapper = document.getElementById('from_city_wrapper');
@@ -219,22 +340,108 @@
         }
 
         fromType.addEventListener('change', function () {
-            if (this.value === 'Parul University') {
-                toType.value = 'City';
-            } else if (this.value === 'City') {
-                toType.value = 'Parul University';
-            }
+            if (this.value === 'Parul University') toType.value = 'City';
+            else if (this.value === 'City') toType.value = 'Parul University';
             updateCityDropdowns();
         });
 
         toType.addEventListener('change', function () {
-            if (this.value === 'Parul University') {
-                fromType.value = 'City';
-            } else if (this.value === 'City') {
-                fromType.value = 'Parul University';
-            }
+            if (this.value === 'Parul University') fromType.value = 'City';
+            else if (this.value === 'City') fromType.value = 'Parul University';
             updateCityDropdowns();
         });
+
+        // --- Hostelite / Outsider Gate Pass Logic ---
+        const residenceType = document.getElementById('residence_type');
+        const gatePassWrapper = document.getElementById('gate_pass_wrapper');
+        const gatePassInput = document.getElementById('gate_pass');
+
+        residenceType.addEventListener('change', function () {
+            if (this.value === 'Hostelite') {
+                gatePassWrapper.style.display = 'block';
+                gatePassInput.required = true;
+            } else {
+                gatePassWrapper.style.display = 'none';
+                gatePassInput.required = false;
+                gatePassInput.value = '';
+            }
+        });
+
+        // --- Server-Synced Live IST Clock & Anti-Screenshot Deterrents ---
+        const SERVER_TIME_MS = {{ server_time_ms }};
+        const CLOCK_OFFSET_MS = SERVER_TIME_MS - Date.now();
+
+        const passWrappers = document.querySelectorAll('.pass-wrapper');
+        const clockTimeEls = document.querySelectorAll('.live-clock-time');
+        const clockDateEls = document.querySelectorAll('.live-clock-date');
+        const watermarkEls = document.querySelectorAll('.watermark-band');
+
+        function updateLiveClock() {
+            if (!clockTimeEls.length) return;
+            const syncedNow = new Date(Date.now() + CLOCK_OFFSET_MS);
+
+            const timeStr = new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: true
+            }).format(syncedNow).toUpperCase();
+
+            const dateStr = new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                weekday: 'short',
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric'
+            }).format(syncedNow);
+
+            clockTimeEls.forEach(el => el.textContent = timeStr + ' IST');
+            clockDateEls.forEach(el => el.textContent = dateStr);
+            watermarkEls.forEach(el => {
+                const base = el.getAttribute('data-base') || '';
+                el.textContent = `${base} • ${timeStr} IST`;
+            });
+        }
+
+        if (clockTimeEls.length) {
+            updateLiveClock();
+            setInterval(updateLiveClock, 1000);
+        }
+
+        function setPassBlur(shouldBlur) {
+            passWrappers.forEach(w => {
+                if (shouldBlur) w.classList.add('blurred');
+                else w.classList.remove('blurred');
+            });
+        }
+
+        if (passWrappers.length) {
+            window.addEventListener('blur', () => setPassBlur(true));
+            window.addEventListener('focus', () => setPassBlur(false));
+            document.addEventListener('visibilitychange', () => setPassBlur(document.hidden));
+
+            document.addEventListener('keydown', function (e) {
+                const key = e.key.toLowerCase();
+                if (
+                    e.key === 'PrintScreen' ||
+                    e.key === 'F12' ||
+                    (e.ctrlKey && (key === 'p' || key === 's' || key === 'u')) ||
+                    (e.metaKey && e.shiftKey && (key === '3' || key === '4' || key === '5'))
+                ) {
+                    e.preventDefault();
+                    setPassBlur(true);
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText('').catch(() => {});
+                    }
+                    setTimeout(() => setPassBlur(false), 3000);
+                }
+            });
+
+            passWrappers.forEach(w => {
+                w.addEventListener('click', () => setPassBlur(false));
+            });
+        }
     </script>
 </body>
 </html>
