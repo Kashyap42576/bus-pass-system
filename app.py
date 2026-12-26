@@ -24,11 +24,13 @@ app.secret_key = "super_secret_bus_pass_key"
 # --- IST TIMEZONE (UTC+5:30) ---
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# --- ALLOWED CITIES ---
+# --- ALLOWED OPTIONS ---
 ALLOWED_CITIES = {
     "Nadiad", "Anand", "Bharuch",
     "Karjan", "Dabhoi", "Halol", "Godhra"
 }
+
+ALLOWED_RESIDENCE_TYPES = {"Hostelite", "Outsider"}
 
 # --- SHIFT & ROUTE-BASED TIMINGS (IST) ---
 SHIFT_WINDOWS = {
@@ -167,6 +169,7 @@ def index():
     user_passes = []
     now_ist = get_ist_now()
     today_ist = now_ist.strftime('%Y-%m-%d')
+    server_time_ms = int(now_ist.timestamp() * 1000)
     
     if search_query and SHEET:
         all_records = SHEET.get_all_records()
@@ -186,7 +189,13 @@ def index():
             p['can_view_now'] = (p.get('Status') == 'Approved' and can_view)
             p['shift_timing_label'] = timing_label
                 
-    return render_template('index.html', user_passes=user_passes, search_query=search_query, today_ist=today_ist)
+    return render_template(
+        'index.html',
+        user_passes=user_passes,
+        search_query=search_query,
+        today_ist=today_ist,
+        server_time_ms=server_time_ms
+    )
 
 @app.route('/submit', methods=['POST'])
 def submit_form():
@@ -202,11 +211,17 @@ def submit_form():
     department = request.form.get('department')
     travel_date = request.form.get('travel_date')
     shift = request.form.get('shift')
+    residence_type = request.form.get('residence_type')
     travels = "1"
 
     # Validate Shift
     if shift not in SHIFT_WINDOWS:
         flash("Please select a valid Shift.")
+        return redirect(url_for('index'))
+
+    # Validate Residence Type
+    if residence_type not in ALLOWED_RESIDENCE_TYPES:
+        flash("Please select Hostelite or Outsider.")
         return redirect(url_for('index'))
 
     # Resolve & Validate From / To Destinations
@@ -234,7 +249,30 @@ def submit_form():
             flash("Please select a valid To City.")
             return redirect(url_for('index'))
         to_dest = to_city
-    
+
+    pass_id = str(uuid.uuid4())[:8]
+
+    # Validate & Upload Gate Pass PDF if Hostelite
+    gate_pass_url = ""
+    if residence_type == "Hostelite":
+        gate_pass_file = request.files.get('gate_pass')
+        if not gate_pass_file or not gate_pass_file.filename:
+            flash("Gate Pass PDF is mandatory for Hostelites.")
+            return redirect(url_for('index'))
+        if not gate_pass_file.filename.lower().endswith('.pdf'):
+            flash("Gate Pass must be a PDF file.")
+            return redirect(url_for('index'))
+        try:
+            upload_gate_pass = cloudinary.uploader.upload(
+                gate_pass_file,
+                resource_type="raw",
+                public_id=f"gatepass_{pass_id}.pdf"
+            )
+            gate_pass_url = upload_gate_pass.get('secure_url')
+        except Exception as e:
+            flash(f"Gate Pass PDF Upload Failed: {str(e)}")
+            return redirect(url_for('index'))
+
     screenshot_file = request.files.get('screenshot')
     photo_file = request.files.get('passenger_photo')
     
@@ -259,7 +297,6 @@ def submit_form():
             flash(f"Passenger Photo Upload Failed: {str(e)}")
             return redirect(url_for('index'))
 
-    pass_id = str(uuid.uuid4())[:8]
     headers = SHEET.row_values(1)
     
     form_data_map = {
@@ -277,6 +314,8 @@ def submit_form():
         "To Destination": to_dest,
         "Shift": shift,
         "Number of travels": travels,
+        "Residence Type": residence_type,
+        "Gate Pass URL": gate_pass_url,
         "Passenger Photo URL": photo_url,
         "Screenshot URL": screenshot_url,
         "Status": "Pending"
@@ -284,7 +323,11 @@ def submit_form():
     
     row_data = [form_data_map.get(str(header).strip(), "") for header in headers]
     if not headers or len(headers) < 5:
-        row_data = [pass_id, name, enrollment, contact, email, date, institute, department, travel_date, from_dest, to_dest, shift, travels, photo_url, screenshot_url, "Pending"]
+        row_data = [
+            pass_id, name, enrollment, contact, email, date, institute, department,
+            travel_date, from_dest, to_dest, shift, travels, residence_type,
+            gate_pass_url, photo_url, screenshot_url, "Pending"
+        ]
 
     SHEET.append_row(row_data)
     
