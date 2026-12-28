@@ -36,7 +36,7 @@
         .btn-download { background-color: #0275d8; }
         .btn-review { background-color: #006d77; }
         .btn-secondary { background-color: #6c757d; }
-        .btn-light { background-color: #fff; color: #002b5b; }
+        .btn-light { background-color: #fff; color: #002b5b; border: 1px solid #cbd5e1; }
         .btn-warning { background-color: #e67e22; }
         .btn-logout { background-color: #f5a623; color: #002b5b; }
         .btn:hover { opacity: 0.92; }
@@ -124,7 +124,14 @@
         .ev-card img.zoomed { transform: scale(1.8); transform-origin: center center; cursor: zoom-out; position: relative; z-index: 5; }
         .ev-card iframe { width: 100%; height: 360px; border: 1px solid #e2e8f0; border-radius: 4px; background: #fff; }
 
-        .meta-line { font-size: 12px; color: #555; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+        .meta-line { font-size: 12px; color: #555; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+        .meta-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .sync-badge {
+            display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+            color: #475569; padding: 4px 10px; border-radius: 20px;
+            background: #f1f5f9; border: 1px solid #cbd5e1; white-space: nowrap; font-weight: bold;
+        }
+        .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; display: inline-block; }
 
         @media (max-width: 768px) {
             body { padding: 10px; }
@@ -247,7 +254,15 @@
 
     <div class="meta-line">
         <span id="live-meta">Showing <strong>{{ requests|length }}</strong> of <strong>{{ total_count }}</strong> application(s).</span>
-        <span id="last-updated">Auto-sync every 7s</span>
+        <div class="meta-right">
+            <button type="button" id="sort-toggle-btn" class="btn btn-light" style="padding:5px 10px;font-size:12px;">
+                ↓ Newest First
+            </button>
+            <span id="last-synced-badge" class="sync-badge">
+                <span id="last-synced-dot" class="sync-dot"></span>
+                <span id="last-synced-text">Synced just now</span>
+            </span>
+        </div>
     </div>
 
     <!-- Desktop Table -->
@@ -262,7 +277,7 @@
                     <th>Travel Date</th>
                     <th>Route &amp; Shift</th>
                     <th>Residence</th>
-                    <th>Payment &amp; UTR</th>
+                    <th>Payment &amp; UTR / Flags</th>
                     <th>Pass Status</th>
                     <th>Action</th>
                 </tr>
@@ -270,7 +285,7 @@
             <tbody>
                 {% if requests %}
                     {% for req in requests %}
-                    <tr class="{{ 'utr-flagged' if req['utr_flag'] else '' }}">
+                    <tr class="{{ 'utr-flagged' if req['utr_flag'] else '' }}" data-row-num="{{ req['_row_num'] or loop.index }}">
                         <td><strong>{{ req['ID'] }}</strong><br><small>{{ req['Date'] }}</small></td>
                         <td><strong>{{ req['Name'] }}</strong><br><small>{{ req['Enrollment ID'] }}</small><br><small style="color:#666;">{{ req['Institute'] }} — {{ req['Department'] }}</small></td>
                         <td>
@@ -357,7 +372,9 @@
     <div class="mobile-cards" id="live-mobile-cards">
         {% if requests %}
             {% for req in requests %}
-            <div class="m-card {{ 'utr-flagged' if req['utr_flag'] else '' }}" style="border-left-color: {{ '#f0ad4e' if req['Status']=='Pending' else ('#28a745' if req['Status']=='Approved' else ('#dc3545' if req['Status']=='Rejected' else '#6c757d')) }};">
+            <div class="m-card {{ 'utr-flagged' if req['utr_flag'] else '' }}"
+                 data-row-num="{{ req['_row_num'] or loop.index }}"
+                 style="border-left-color: {{ '#f0ad4e' if req['Status']=='Pending' else ('#28a745' if req['Status']=='Approved' else ('#dc3545' if req['Status']=='Rejected' else '#6c757d')) }};">
                 <div class="m-card-head">
                     <div>
                         <strong>{{ req['Name'] }}</strong><br>
@@ -592,8 +609,80 @@
             m.addEventListener('click', (e) => { if (e.target === m) m.classList.remove('open'); });
         });
 
+        // --- Admin Sort Toggle (Oldest First / FIFO vs Newest First) ---
+        const SORT_KEY = 'pu_admin_sort_order';
+        let sortOrder = localStorage.getItem(SORT_KEY) || 'newest';
+        const sortToggleBtn = document.getElementById('sort-toggle-btn');
+
+        function applyAdminSort() {
+            const tbody = document.querySelector('#live-table table tbody');
+            if (tbody) {
+                const rows = Array.from(tbody.querySelectorAll('tr[data-row-num]'));
+                rows.sort((a, b) => {
+                    const na = Number(a.dataset.rowNum || 0);
+                    const nb = Number(b.dataset.rowNum || 0);
+                    return sortOrder === 'oldest' ? na - nb : nb - na;
+                });
+                const frag = document.createDocumentFragment();
+                rows.forEach(tr => frag.appendChild(tr));
+                tbody.appendChild(frag);
+            }
+
+            const cardWrap = document.getElementById('live-mobile-cards');
+            if (cardWrap) {
+                const cards = Array.from(cardWrap.querySelectorAll('.m-card[data-row-num]'));
+                cards.sort((a, b) => {
+                    const na = Number(a.dataset.rowNum || 0);
+                    const nb = Number(b.dataset.rowNum || 0);
+                    return sortOrder === 'oldest' ? na - nb : nb - na;
+                });
+                const frag = document.createDocumentFragment();
+                cards.forEach(c => frag.appendChild(c));
+                cardWrap.appendChild(frag);
+            }
+
+            if (sortToggleBtn) {
+                sortToggleBtn.textContent = sortOrder === 'oldest'
+                    ? '↑ Oldest First (FIFO)'
+                    : '↓ Newest First';
+            }
+        }
+
+        if (sortToggleBtn) {
+            sortToggleBtn.addEventListener('click', () => {
+                sortOrder = sortOrder === 'oldest' ? 'newest' : 'oldest';
+                localStorage.setItem(SORT_KEY, sortOrder);
+                applyAdminSort();
+            });
+        }
+        applyAdminSort();
+
+        // --- Compact "Last Synced: Xs ago" Indicator ---
+        const syncBadge = document.getElementById('last-synced-badge');
+        const syncDot = document.getElementById('last-synced-dot');
+        const syncText = document.getElementById('last-synced-text');
+        let lastSyncAt = Date.now();
+        let syncFailed = false;
+
+        function renderSyncBadge() {
+            if (!syncBadge || !syncDot || !syncText) return;
+            const secs = Math.floor((Date.now() - lastSyncAt) / 1000);
+            if (syncFailed || secs >= 20) {
+                syncDot.style.background = '#d97706';
+                syncBadge.style.borderColor = '#fcd34d';
+                syncBadge.style.color = '#92400e';
+                syncText.textContent = syncFailed ? `Sync paused (${secs}s ago)` : `Stale: ${secs}s ago`;
+            } else {
+                syncDot.style.background = '#16a34a';
+                syncBadge.style.borderColor = '#cbd5e1';
+                syncBadge.style.color = '#475569';
+                syncText.textContent = secs <= 1 ? 'Synced just now' : `Synced ${secs}s ago`;
+            }
+        }
+        renderSyncBadge();
+        setInterval(renderSyncBadge, 1000);
+
         // --- Live Dashboard Auto-Sync (every 7 seconds, pauses while any modal or filter is active) ---
-        const lastUpdatedEl = document.getElementById('last-updated');
         const filterForm = document.getElementById('filter-form');
         let isSyncing = false;
 
@@ -612,7 +701,11 @@
                     window.location.href = '/admin/login';
                     return;
                 }
-                if (!resp.ok) return;
+                if (!resp.ok) {
+                    syncFailed = true;
+                    renderSyncBadge();
+                    return;
+                }
 
                 const htmlText = await resp.text();
                 const doc = new DOMParser().parseFromString(htmlText, 'text/html');
@@ -625,12 +718,13 @@
                     }
                 });
 
-                const nowStr = new Date().toLocaleTimeString('en-IN', {
-                    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true
-                }).toUpperCase();
-                if (lastUpdatedEl) lastUpdatedEl.textContent = `Updated ${nowStr} IST`;
+                applyAdminSort();
+                lastSyncAt = Date.now();
+                syncFailed = false;
+                renderSyncBadge();
             } catch (err) {
-                // Silent retry next cycle
+                syncFailed = true;
+                renderSyncBadge();
             } finally {
                 isSyncing = false;
             }
