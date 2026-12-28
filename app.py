@@ -26,30 +26,33 @@ import cloudinary.uploader
 
 # --- BASE DIRECTORY & FILE PATHS ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-PASS_TEMPLATE_PATH = os.path.join(BASE_DIR, "temporary-bus-pass-final.jpg")
+PASS_TEMPLATE_PATH = os.path.join(BASE_DIR, "temporary-bus-pass-final.png")
 FONT_PATH = os.path.join(BASE_DIR, "Roboto-Bold.ttf")
-CREDENTIALS_PATH = os.path.join(BASE_DIR, "credentials.json")
 
-# --- CLOUDINARY CONFIGURATION ---
-# Move these to Render Environment Variables and rotate them if your repo is public.
+_LOCAL_CREDS = os.path.join(BASE_DIR, "credentials.json")
+_RENDER_SECRET_CREDS = "/etc/secrets/credentials.json"
+CREDENTIALS_PATH = _LOCAL_CREDS if os.path.exists(_LOCAL_CREDS) else _RENDER_SECRET_CREDS
+
+# --- CLOUDINARY CONFIGURATION (Render Environment Variables) ---
 cloudinary.config(
-    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", "adqoktfc"),
-    api_key=os.environ.get("CLOUDINARY_API_KEY", "264368975959274"),
-    api_secret=os.environ.get("CLOUDINARY_API_SECRET", "O8MLzxZOS4I4cIgt2KKRzN6f4l8")
+    cloud_name=os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip(),
+    api_key=os.environ.get("CLOUDINARY_API_KEY", "").strip(),
+    api_secret=os.environ.get("CLOUDINARY_API_SECRET", "").strip()
 )
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "super_secret_bus_pass_key")
+app.secret_key = os.environ.get("SECRET_KEY", "").strip() or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload cap
 
-# --- ADMIN CREDENTIALS ---
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "supersecret")
+# --- ADMIN CREDENTIALS (Render Environment Variables) ---
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 
-# --- RESEND EMAIL CONFIGURATION ---
+# --- RESEND EMAIL CONFIGURATION (Render Environment Variables) ---
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "").strip()
 SENDER_NAME = os.environ.get("SENDER_NAME", "PU Temporary Bus Pass").strip()
+REPLY_TO_EMAIL = os.environ.get("REPLY_TO_EMAIL", "parultrans@paruluniversity.ac.in").strip()
 PORTAL_URL = os.environ.get("PORTAL_URL", "").strip()
 
 # --- EXACT PASS COORDINATES & SIZES ---
@@ -207,6 +210,8 @@ def generate_view_token(pass_id, enrollment, today_ist):
 
 
 def check_admin_auth():
+    if not ADMIN_USERNAME or not ADMIN_PASSWORD:
+        return False
     auth = request.authorization
     if not auth:
         return False
@@ -348,6 +353,16 @@ def _format_from_address():
 
 
 def _send_resend_email_worker(to_email, subject, html_body, text_body):
+    payload = {
+        "from": _format_from_address(),
+        "to": [to_email],
+        "subject": subject,
+        "html": html_body,
+        "text": text_body
+    }
+    if REPLY_TO_EMAIL:
+        payload["reply_to"] = [REPLY_TO_EMAIL]
+
     try:
         resp = requests.post(
             "https://api.resend.com/emails",
@@ -355,13 +370,7 @@ def _send_resend_email_worker(to_email, subject, html_body, text_body):
                 "Authorization": f"Bearer {RESEND_API_KEY}",
                 "Content-Type": "application/json"
             },
-            json={
-                "from": _format_from_address(),
-                "to": [to_email],
-                "subject": subject,
-                "html": html_body,
-                "text": text_body
-            },
+            json=payload,
             timeout=15
         )
         if resp.status_code >= 400:
@@ -499,14 +508,23 @@ def compress_image(upload_file, max_size=(1024, 1024), quality=70):
 
 
 def generate_pass_image(record):
-    """Renders details onto temporary-bus-pass-final.jpg using exact specified coordinates."""
+    """Renders details onto temporary-bus-pass-final.png using exact specified coordinates."""
     if not os.path.exists(PASS_TEMPLATE_PATH):
         available = sorted(os.listdir(BASE_DIR))
         raise FileNotFoundError(
             f"Pass template missing at '{PASS_TEMPLATE_PATH}'. Files in app folder: {available}"
         )
 
-    img = Image.open(PASS_TEMPLATE_PATH).convert("RGB")
+    raw_template = Image.open(PASS_TEMPLATE_PATH)
+    if raw_template.mode in ("RGBA", "LA") or (
+        raw_template.mode == "P" and "transparency" in raw_template.info
+    ):
+        rgba_template = raw_template.convert("RGBA")
+        img = Image.new("RGB", rgba_template.size, (255, 255, 255))
+        img.paste(rgba_template, mask=rgba_template.split()[3])
+    else:
+        img = raw_template.convert("RGB")
+
     draw = ImageDraw.Draw(img)
 
     try:
