@@ -3,13 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title>Admin Dashboard — Temporary Bus Pass</title>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
     <style>
         * { box-sizing: border-box; }
-        body { font-family: Arial, sans-serif; margin: 0; padding: 16px; background-color: #f4f6f9; color: #222; }
+        body { font-family: Arial, sans-serif; margin: 0; padding: 16px; background-color: #f4f6f9; color: #222; transition: background-color 0.2s, color 0.2s; }
         .top-bar {
             display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
             gap: 12px; background: linear-gradient(135deg, #002b5b, #004e64); color: #fff;
@@ -41,6 +42,14 @@
         .btn-logout { background-color: #f5a623; color: #002b5b; }
         .btn:hover { opacity: 0.92; }
 
+        .session-warn {
+            display: none; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 10px 14px; border-radius: 6px; margin-bottom: 14px;
+            background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+            font-size: 13px; font-weight: bold;
+        }
+        .session-warn.show { display: flex; }
+
         .flash-msg { padding: 10px 14px; border-radius: 6px; font-weight: bold; margin-bottom: 14px; font-size: 14px; }
         .flash-msg.success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
         .flash-msg.error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
@@ -64,7 +73,7 @@
 
         .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; }
         .filters label { display: block; font-size: 11px; font-weight: bold; color: #555; margin-bottom: 3px; text-transform: uppercase; }
-        .filters input, .filters select { width: 100%; padding: 7px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: #fff; }
+        .filters input, .filters select { width: 100%; padding: 7px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: #fff; color: #222; }
         .filter-btns { display: flex; gap: 6px; }
         .cleanup-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
         .cleanup-form input[type="number"] { width: 80px; padding: 6px; border: 1px solid #ccc; border-radius: 4px; }
@@ -133,6 +142,40 @@
         }
         .sync-dot { width: 7px; height: 7px; border-radius: 50%; background: #16a34a; display: inline-block; }
 
+        /* Smart Dark Mode */
+        body.dark-mode { background-color: #0b1220; color: #e2e8f0; }
+        body.dark-mode .panel,
+        body.dark-mode .table-wrap,
+        body.dark-mode .m-card,
+        body.dark-mode .modal-box { background-color: #111b2e; color: #e2e8f0; box-shadow: 0 2px 10px rgba(0,0,0,0.35); border: 1px solid #24324a; }
+        body.dark-mode .panel-header h3,
+        body.dark-mode .kpi .value,
+        body.dark-mode .city-chip strong,
+        body.dark-mode .modal-box h3,
+        body.dark-mode .ev-card h4 { color: #93c5fd; }
+        body.dark-mode .kpi { background-color: #18253d; }
+        body.dark-mode .kpi .label,
+        body.dark-mode .filters label,
+        body.dark-mode .meta-line { color: #94a3b8; }
+        body.dark-mode .city-chip,
+        body.dark-mode .ev-card { background-color: #162238; border-color: #293852; }
+        body.dark-mode .tab { background-color: #1e2d48; color: #cbd5e1; }
+        body.dark-mode .tab.active { background-color: #0284c7; color: #fff; }
+        body.dark-mode .filters input,
+        body.dark-mode .filters select,
+        body.dark-mode .cleanup-form input[type="number"],
+        body.dark-mode .modal-box textarea,
+        body.dark-mode .modal-box input[type="email"] { background-color: #0f172a; color: #e2e8f0; border-color: #334155; }
+        body.dark-mode th { background-color: #0f172a; border-bottom: 1px solid #334155; }
+        body.dark-mode td { border-bottom-color: #24324a; }
+        body.dark-mode tr:hover td { background-color: #18253d; }
+        body.dark-mode tr.utr-flagged td,
+        body.dark-mode .m-card.utr-flagged { background-color: #2b2310; }
+        body.dark-mode .utr-tag { background-color: #1e293b; border-color: #475569; color: #e2e8f0; }
+        body.dark-mode .btn-light { background-color: #1e293b; color: #e2e8f0; border-color: #334155; }
+        body.dark-mode .preset-btn { background-color: #1e293b; color: #e2e8f0; border-color: #334155; }
+        body.dark-mode .sync-badge { background-color: #1e293b; color: #cbd5e1; border-color: #334155; }
+
         @media (max-width: 768px) {
             body { padding: 10px; }
             .table-wrap { display: none; }
@@ -151,6 +194,7 @@
             <span class="email-pill {{ 'on' if email_ready else 'off' }}">
                 Email: {{ 'Ready' if email_ready else 'Not Configured' }}
             </span>
+            <button type="button" id="dark-mode-toggle" class="btn btn-light" title="Toggle Dark Mode">🌙 Dark</button>
             <a href="{{ url_for('admin_dashboard', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q, refresh=1) }}" class="btn btn-light">↻ Refresh</a>
             <a href="{{ url_for('admin_export_csv', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q) }}" class="btn btn-approve">⬇ Export CSV</a>
             <form method="POST" action="{{ url_for('admin_logout') }}">
@@ -158,6 +202,11 @@
                 <button type="submit" class="btn btn-logout">Logout</button>
             </form>
         </div>
+    </div>
+
+    <div id="session-warn-banner" class="session-warn" role="alert">
+        <span id="session-warn-text">Your admin session will expire soon.</span>
+        <a href="{{ url_for('admin_login') }}" class="btn btn-warning btn-sm">Re-Login</a>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -172,7 +221,7 @@
     <div class="panel" id="live-headcount">
         <div class="panel-header">
             <h3>Daily Bus Headcount — {{ headcount.date }}</h3>
-            <span style="font-size:12px;color:#555;">Approved passes grouped by direction &amp; city</span>
+            <span style="font-size:12px;opacity:0.8;">Approved passes grouped by direction &amp; city</span>
         </div>
         <div class="kpi-row">
             <div class="kpi"><div class="label">Approved Total</div><div class="value">{{ headcount.total_approved }}</div></div>
@@ -240,12 +289,12 @@
     <!-- Cloudinary Cleanup -->
     <div class="panel">
         <details>
-            <summary style="cursor:pointer;font-weight:bold;color:#002b5b;font-size:14px;">🗑 Cleanup Old Cloudinary Media (Photos / Receipts / Gate Pass PDFs)</summary>
+            <summary style="cursor:pointer;font-weight:bold;font-size:14px;">🗑 Cleanup Old Cloudinary Media (Photos / Receipts / Gate Pass PDFs)</summary>
             <form method="POST" action="{{ url_for('admin_cleanup_media') }}" class="cleanup-form" style="margin-top:10px;"
                   onsubmit="return confirm('Permanently delete Cloudinary files for passes older than the selected number of days?');">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <span>Delete media for travel dates older than</span>
-                <input type="number" name="days" value="30" min="7" max="365" required>
+                <input type="number" name="days" value="14" min="7" max="365" required>
                 <span>days (minimum 7 days).</span>
                 <button type="submit" class="btn btn-warning">Purge Old Media</button>
             </form>
@@ -287,7 +336,7 @@
                     {% for req in requests %}
                     <tr class="{{ 'utr-flagged' if req['utr_flag'] else '' }}" data-row-num="{{ req['_row_num'] or loop.index }}">
                         <td><strong>{{ req['ID'] }}</strong><br><small>{{ req['Date'] }}</small></td>
-                        <td><strong>{{ req['Name'] }}</strong><br><small>{{ req['Enrollment ID'] }}</small><br><small style="color:#666;">{{ req['Institute'] }} — {{ req['Department'] }}</small></td>
+                        <td><strong>{{ req['Name'] }}</strong><br><small>{{ req['Enrollment ID'] }}</small><br><small style="opacity:0.75;">{{ req['Institute'] }} — {{ req['Department'] }}</small></td>
                         <td>
                             {{ req['University Email'] }}<br>
                             <small>{{ req['Contact Number'] }}</small><br>
@@ -302,20 +351,20 @@
                             <span class="em-badge {{ req['email_badge_class'] }}">{{ req['email_status'] }}</span>
                         </td>
                         <td><strong>{{ req['display_travel_date'] }}</strong></td>
-                        <td>{{ req['From Destination'] }}<br>↓<br>{{ req['To Destination'] }}<br><small style="color:#002b5b;font-weight:bold;">{{ req['Shift'] }}</small></td>
+                        <td>{{ req['From Destination'] }}<br>↓<br>{{ req['To Destination'] }}<br><small style="font-weight:bold;">{{ req['Shift'] }}</small></td>
                         <td>
                             <strong>{{ req['Residence Type'] }}</strong>
                             {% if req['Gate Pass URL'] and req['Gate Pass URL'] != 'Purged' %}
                                 <br><a href="{{ req['Gate Pass URL'] }}" target="_blank" rel="noopener noreferrer"><small>PDF</small></a>
                             {% elif req['Gate Pass URL'] == 'Purged' %}
-                                <br><small style="color:#888;">Purged</small>
+                                <br><small style="opacity:0.65;">Purged</small>
                             {% endif %}
                         </td>
                         <td>
                             {% if req['UTR Number'] %}
                                 <span class="utr-tag">{{ req['UTR Number'] }}</span><br>
                             {% else %}
-                                <small style="color:#888;">No UTR</small><br>
+                                <small style="opacity:0.65;">No UTR</small><br>
                             {% endif %}
                             {% if req['utr_flag'] %}
                                 <span class="utr-warn">⚠ {{ req['utr_flag'] }}</span>
@@ -362,7 +411,7 @@
                     </tr>
                     {% endfor %}
                 {% else %}
-                    <tr><td colspan="10" style="text-align:center;color:#666;padding:24px;">No applications match these filters.</td></tr>
+                    <tr><td colspan="10" style="text-align:center;opacity:0.7;padding:24px;">No applications match these filters.</td></tr>
                 {% endif %}
             </tbody>
         </table>
@@ -433,7 +482,7 @@
             </div>
             {% endfor %}
         {% else %}
-            <div class="panel" style="text-align:center;color:#666;">No applications match these filters.</div>
+            <div class="panel" style="text-align:center;opacity:0.7;">No applications match these filters.</div>
         {% endif %}
     </div>
 
@@ -443,7 +492,7 @@
             <div style="display:flex;justify-content:space-between;align-items:start;gap:12px;">
                 <div>
                     <h3 id="ev-title" style="margin:0;">Evidence Review</h3>
-                    <div id="ev-subtitle" style="font-size:13px;color:#475569;margin-top:4px;"></div>
+                    <div id="ev-subtitle" style="font-size:13px;opacity:0.8;margin-top:4px;"></div>
                     <div id="ev-utr-line" style="font-size:13px;margin-top:6px;"></div>
                 </div>
                 <button type="button" class="btn btn-secondary" id="close-review-btn">✕ Close</button>
@@ -457,7 +506,7 @@
     <div id="email-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-box">
             <h3>Edit Email &amp; Resend</h3>
-            <p id="email-modal-desc" style="font-size:13px;margin:0 0 10px 0;color:#444;"></p>
+            <p id="email-modal-desc" style="font-size:13px;margin:0 0 10px 0;opacity:0.85;"></p>
             <form id="email-form" method="POST" action="">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="return_url" value="{{ request.full_path }}">
@@ -473,8 +522,8 @@
     <!-- Rejection Reason Modal -->
     <div id="reject-modal" class="modal-backdrop" role="dialog" aria-modal="true">
         <div class="modal-box">
-            <h3 style="color:#b02a37;">Reject Application</h3>
-            <p id="reject-modal-desc" style="font-size:13px;margin:0 0 8px 0;color:#444;"></p>
+            <h3 style="color:#dc3545;">Reject Application</h3>
+            <p id="reject-modal-desc" style="font-size:13px;margin:0 0 8px 0;opacity:0.85;"></p>
             <div class="preset-wrap">
                 {% for preset in rejection_presets %}
                 <button type="button" class="preset-btn" data-reason="{{ preset }}">{{ preset }}</button>
@@ -495,6 +544,54 @@
     <script>
         const CSRF_TOKEN = {{ csrf_token|tojson }};
         const RETURN_URL = {{ request.full_path|tojson }};
+        const SESSION_EXPIRES_MS = {{ session_expires_ms|default(0)|tojson }};
+
+        // --- Smart Dark Mode Toggle ---
+        (function () {
+            const THEME_KEY = 'pu_admin_dark_mode';
+            const btn = document.getElementById('dark-mode-toggle');
+            const saved = localStorage.getItem(THEME_KEY);
+            const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            let isDark = saved !== null ? saved === '1' : prefersDark;
+
+            function applyTheme() {
+                document.body.classList.toggle('dark-mode', isDark);
+                if (btn) btn.textContent = isDark ? '☀ Light' : '🌙 Dark';
+            }
+
+            applyTheme();
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    isDark = !isDark;
+                    localStorage.setItem(THEME_KEY, isDark ? '1' : '0');
+                    applyTheme();
+                });
+            }
+        })();
+
+        // --- Admin Session Timeout Warning ---
+        (function () {
+            if (!SESSION_EXPIRES_MS) return;
+            const banner = document.getElementById('session-warn-banner');
+            const text = document.getElementById('session-warn-text');
+            if (!banner || !text) return;
+
+            function checkSession() {
+                const remMs = SESSION_EXPIRES_MS - Date.now();
+                if (remMs <= 0) {
+                    text.textContent = 'Your admin session has expired. Please log in again before approving passes.';
+                    banner.classList.add('show');
+                } else if (remMs <= 30 * 60 * 1000) {
+                    const mins = Math.max(1, Math.ceil(remMs / 60000));
+                    text.textContent = `Heads up: Your admin session expires in about ${mins} min.`;
+                    banner.classList.add('show');
+                } else {
+                    banner.classList.remove('show');
+                }
+            }
+            checkSession();
+            setInterval(checkSession, 30000);
+        })();
 
         const rejectModal = document.getElementById('reject-modal');
         const rejectForm = document.getElementById('reject-form');
@@ -531,7 +628,7 @@
         function buildMediaCard(title, url, isPdf = false) {
             const valid = url && url !== 'Purged' && url.startsWith('http');
             if (!valid) {
-                return `<div class="ev-card"><h4>${title}</h4><div style="padding:36px;text-align:center;color:#94a3b8;font-size:13px;">${url === 'Purged' ? 'Purged' : 'Not uploaded'}</div></div>`;
+                return `<div class="ev-card"><h4>${title}</h4><div style="padding:36px;text-align:center;opacity:0.6;font-size:13px;">${url === 'Purged' ? 'Purged' : 'Not uploaded'}</div></div>`;
             }
             const safeUrl = escHtml(url);
             if (isPdf) {
@@ -675,7 +772,7 @@
             } else {
                 syncDot.style.background = '#16a34a';
                 syncBadge.style.borderColor = '#cbd5e1';
-                syncBadge.style.color = '#475569';
+                syncBadge.style.color = document.body.classList.contains('dark-mode') ? '#cbd5e1' : '#475569';
                 syncText.textContent = secs <= 1 ? 'Synced just now' : `Synced ${secs}s ago`;
             }
         }
