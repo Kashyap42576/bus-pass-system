@@ -3,7 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#002b5b">
     <title>PU Temporary Bus Pass Portal</title>
+    <link rel="manifest" href="{{ url_for('pwa_manifest') }}">
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
@@ -36,6 +39,21 @@
             line-height: 1.45;
         }
 
+        /* Offline Banner */
+        .offline-banner {
+            display: none;
+            background: #991b1b;
+            color: #fff;
+            text-align: center;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: 700;
+            position: sticky;
+            top: 0;
+            z-index: 10000;
+        }
+        .offline-banner.show { display: block; }
+
         /* Hero Header */
         .hero {
             background: linear-gradient(135deg, #001a38 0%, #002b5b 55%, #005b6b 100%);
@@ -45,10 +63,7 @@
             position: relative;
             border-bottom: 4px solid var(--gold);
         }
-        .hero-inner {
-            max-width: 640px;
-            margin: 0 auto;
-        }
+        .hero-inner { max-width: 640px; margin: 0 auto; }
         .hero-badge {
             display: inline-flex;
             align-items: center;
@@ -63,23 +78,9 @@
             text-transform: uppercase;
             margin-bottom: 10px;
         }
-        .hero-badge img {
-            width: 18px;
-            height: 18px;
-            border-radius: 4px;
-            object-fit: cover;
-        }
-        .hero h1 {
-            margin: 0;
-            font-size: 25px;
-            font-weight: 800;
-            letter-spacing: -0.2px;
-        }
-        .hero p {
-            margin: 6px 0 0;
-            font-size: 13.5px;
-            color: rgba(255, 255, 255, 0.84);
-        }
+        .hero-badge img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
+        .hero h1 { margin: 0; font-size: 25px; font-weight: 800; letter-spacing: -0.2px; }
+        .hero p { margin: 6px 0 0; font-size: 13.5px; color: rgba(255, 255, 255, 0.84); }
 
         /* Main Wrapper */
         .main-wrap {
@@ -132,16 +133,35 @@
         .section-panel.active { display: block; animation: fadeIn 0.22s ease; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
-        .card-title {
-            margin: 0 0 4px;
-            font-size: 19px;
-            font-weight: 800;
+        .card-title { margin: 0 0 4px; font-size: 19px; font-weight: 800; color: var(--navy); }
+        .card-subtitle { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+
+        /* Autofill Notice */
+        .autofill-bar {
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: #eef4fb;
+            border: 1px solid #cbd5e1;
             color: var(--navy);
+            padding: 8px 12px;
+            border-radius: 10px;
+            font-size: 12px;
+            font-weight: 600;
+            margin-bottom: 14px;
         }
-        .card-subtitle {
-            margin: 0 0 18px;
-            font-size: 13px;
-            color: var(--muted);
+        .autofill-bar.show { display: flex; }
+        .autofill-clear {
+            background: transparent;
+            border: none;
+            color: #b91c1c;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            text-decoration: underline;
+            padding: 0;
+            white-space: nowrap;
         }
 
         /* Step Dividers */
@@ -185,20 +205,12 @@
             text-decoration: none;
             font-weight: 700;
             font-size: 14.5px;
-            margin-bottom: 18px;
+            margin-bottom: 16px;
             box-shadow: 0 6px 16px rgba(22, 163, 74, 0.25);
             transition: transform 0.15s ease, box-shadow 0.2s ease;
         }
-        .payment-cta:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 8px 20px rgba(22, 163, 74, 0.34);
-        }
-        .payment-cta small {
-            display: block;
-            font-weight: 500;
-            font-size: 11.5px;
-            opacity: 0.9;
-        }
+        .payment-cta:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(22, 163, 74, 0.34); }
+        .payment-cta small { display: block; font-weight: 500; font-size: 11.5px; opacity: 0.9; }
         .payment-arrow {
             background: rgba(255, 255, 255, 0.2);
             padding: 5px 10px;
@@ -208,20 +220,10 @@
         }
 
         /* Forms */
-        .form-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 12px;
-        }
+        .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
         .form-group { margin-bottom: 14px; }
         .form-group.full { grid-column: 1 / -1; }
-        label {
-            display: block;
-            font-weight: 700;
-            margin-bottom: 5px;
-            font-size: 12.5px;
-            color: #334155;
-        }
+        label { display: block; font-weight: 700; margin-bottom: 5px; font-size: 12.5px; color: #334155; }
         input, select {
             width: 100%;
             padding: 10.5px 12px;
@@ -245,14 +247,38 @@
             cursor: pointer;
             font-size: 13px;
         }
-        .locked-input {
-            background-color: #e9eef5 !important;
-            color: #475569;
-            cursor: not-allowed;
-        }
+        .locked-input { background-color: #e9eef5 !important; color: #475569; cursor: not-allowed; }
         .conditional-field { display: none; margin-top: 8px; }
+        .field-hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
 
-        /* Auto-Scroll & Red Pulse on First Missing Field */
+        /* Email Typo Catcher */
+        .email-typo-hint {
+            display: none;
+            margin-top: 6px;
+            padding: 7px 10px;
+            background: #fef3c7;
+            border: 1px solid #fcd34d;
+            border-radius: 8px;
+            font-size: 12px;
+            color: #92400e;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .email-typo-hint.show { display: flex; }
+        .typo-fix-btn {
+            background: #d97706;
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            padding: 4px 9px;
+            font-size: 11.5px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        /* Auto-Scroll & Red Pulse */
         @keyframes fieldRedPulse {
             0%   { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55); border-color: #dc2626; }
             50%  { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0.08); border-color: #dc2626; }
@@ -265,11 +291,7 @@
         }
 
         /* Swap Route Button */
-        .swap-route-wrap {
-            display: flex;
-            justify-content: center;
-            margin: -2px 0 10px;
-        }
+        .swap-route-wrap { display: flex; justify-content: center; margin: -2px 0 10px; }
         .swap-route-btn {
             display: inline-flex;
             align-items: center;
@@ -291,12 +313,12 @@
             transition: transform 0.25s ease;
         }
 
-        /* Selected File Pill */
+        /* Selected File Pill + Inline Preview */
+        .file-meta-wrap { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
         .file-pill {
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            margin-top: 6px;
             padding: 5px 10px;
             max-width: 100%;
             background: #eef4fb;
@@ -306,17 +328,8 @@
             font-size: 12px;
             font-weight: 600;
         }
-        .file-pill-name {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            max-width: 220px;
-        }
-        .file-pill-size {
-            color: #475569;
-            font-weight: 400;
-            white-space: nowrap;
-        }
+        .file-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+        .file-pill-size { color: #475569; font-weight: 400; white-space: nowrap; }
         .file-pill-remove {
             background: #fee2e2;
             color: #991b1b;
@@ -333,8 +346,38 @@
             flex-shrink: 0;
         }
         .file-pill-remove:hover { background: #fecaca; }
+        .inline-img-preview {
+            max-width: 140px;
+            max-height: 140px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            object-fit: cover;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+        }
+        .heic-note {
+            font-size: 11.5px;
+            color: #0369a1;
+            background: #e0f2fe;
+            border: 1px solid #bae6fd;
+            padding: 4px 8px;
+            border-radius: 6px;
+        }
 
-        /* Primary Button */
+        /* Action Buttons */
+        .btn-row { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; margin-top: 8px; }
+        .secondary-btn {
+            background: #eef4fb;
+            color: var(--navy);
+            padding: 13px 14px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 10px;
+            cursor: pointer;
+            width: 100%;
+            font-size: 14px;
+            font-weight: 800;
+            transition: background 0.15s ease;
+        }
+        .secondary-btn:hover { background: #dbeafe; }
         .primary-btn {
             background: linear-gradient(135deg, var(--navy) 0%, var(--teal) 100%);
             color: #fff;
@@ -343,15 +386,41 @@
             border-radius: 10px;
             cursor: pointer;
             width: 100%;
-            font-size: 15.5px;
+            font-size: 15px;
             font-weight: 800;
             letter-spacing: 0.2px;
             box-shadow: 0 6px 16px rgba(0, 43, 91, 0.22);
             transition: transform 0.14s ease, box-shadow 0.2s ease;
-            margin-top: 4px;
         }
         .primary-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0, 43, 91, 0.3); }
-        .primary-btn:disabled { background: #94a3b8; cursor: not-allowed; transform: none; box-shadow: none; }
+        .primary-btn:disabled, .secondary-btn:disabled { opacity: 0.65; cursor: not-allowed; transform: none; box-shadow: none; }
+
+        /* Live Preview Modal */
+        .preview-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 9998;
+            background: rgba(0, 20, 40, 0.8);
+            padding: 16px;
+            align-items: center;
+            justify-content: center;
+        }
+        .preview-modal.open { display: flex; }
+        .preview-modal-card {
+            background: #fff;
+            border-radius: 14px;
+            max-width: 520px;
+            width: 100%;
+            padding: 16px;
+            text-align: center;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+            max-height: 92vh;
+            overflow-y: auto;
+        }
+        .preview-modal-card h3 { margin: 0 0 6px; color: var(--navy); font-size: 17px; }
+        .preview-modal-card p { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+        .preview-modal-card img { width: 100%; border-radius: 8px; border: 1px solid #cbd5e1; }
 
         /* Flash Messages */
         .flash-msg {
@@ -389,18 +458,8 @@
             padding-bottom: 8px;
             border-bottom: 1px solid #e2e8f0;
         }
-        .pass-id-tag {
-            font-family: 'Courier New', monospace;
-            font-weight: 800;
-            color: var(--navy);
-            font-size: 13.5px;
-        }
-        .status-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 6px 12px;
-            font-size: 13px;
-        }
+        .pass-id-tag { font-family: 'Courier New', monospace; font-weight: 800; color: var(--navy); font-size: 13.5px; }
+        .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-size: 13px; }
         .status-grid div { color: #334155; }
         .status-grid strong { color: #0f172a; }
 
@@ -459,13 +518,26 @@
             color: #0369a1;
         }
 
+        /* Brightness Prompt */
+        .brightness-tip {
+            margin: 8px 0 4px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            background: #fef9c3;
+            border: 1px solid #fde047;
+            color: #854d0e;
+            font-size: 12px;
+            font-weight: 600;
+            text-align: center;
+        }
+
         /* Live Clock Banner */
         .live-clock-card {
             background: linear-gradient(135deg, #001a38, #004080);
             color: #fff;
             padding: 12px 15px;
             border-radius: 10px 10px 0 0;
-            margin-top: 10px;
+            margin-top: 8px;
             text-align: center;
         }
         .live-clock-header {
@@ -587,12 +659,21 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 14px;
+            gap: 12px;
         }
         .fullscreen-pass-overlay.active { display: flex; }
+        .fullscreen-brightness-pill {
+            background: rgba(254, 240, 138, 0.16);
+            color: #fef08a;
+            border: 1px solid rgba(254, 240, 138, 0.4);
+            padding: 6px 14px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+        }
         .fullscreen-pass-overlay img {
             max-width: 100%;
-            max-height: 82vh;
+            max-height: 76vh;
             object-fit: contain;
             border-radius: 10px;
             box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
@@ -609,19 +690,13 @@
             cursor: pointer;
         }
 
-        .portal-footer {
-            text-align: center;
-            font-size: 12px;
-            color: var(--muted);
-            margin-top: 8px;
-        }
+        .portal-footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 8px; }
 
-        @media print {
-            body { display: none !important; }
-        }
+        @media print { body { display: none !important; } }
         @media (max-width: 560px) {
             .form-grid { grid-template-columns: 1fr; gap: 0; }
             .status-grid { grid-template-columns: 1fr; }
+            .btn-row { grid-template-columns: 1fr; }
             .card { padding: 18px 15px; }
             .hero h1 { font-size: 21px; }
             .live-clock-time { font-size: 19px; }
@@ -629,6 +704,10 @@
     </style>
 </head>
 <body>
+    <div id="offline-banner" class="offline-banner" role="alert">
+        You are offline. Reconnect to submit your application or check live pass status.
+    </div>
+
     <header class="hero">
         <div class="hero-inner">
             <div class="hero-badge">
@@ -636,7 +715,7 @@
                 <span>Parul University Transit</span>
             </div>
             <h1>Temporary Bus Pass Portal</h1>
-            <p>Apply online, track live approval status, and display your verified pass to the conductor.</p>
+            <p>Apply online, preview your pass, track approval status, and show your live pass to the conductor.</p>
         </div>
     </header>
 
@@ -661,7 +740,12 @@
         <!-- TAB 1: APPLY -->
         <section id="apply-section" class="card section-panel {{ '' if lookup_attempted else 'active' }}">
             <h2 class="card-title">New Bus Pass Application</h2>
-            <p class="card-subtitle">Complete payment first, then submit your details and receipt below.</p>
+            <p class="card-subtitle">Complete payment first, then fill in your details and upload your receipt.</p>
+
+            <div id="autofill-bar" class="autofill-bar">
+                <span>Returning student details auto-filled from this device.</span>
+                <button type="button" id="clear-autofill-btn" class="autofill-clear">Clear saved</button>
+            </div>
 
             <a href="https://smartpay.easebuzz.in/57364/PUCBI" target="_blank" rel="noopener noreferrer" class="payment-cta">
                 <div>
@@ -699,6 +783,10 @@
                     <div class="form-group full">
                         <label for="email_input">University Email</label>
                         <input type="email" id="email_input" name="email" placeholder="Enter Your University Email" required>
+                        <div id="email-typo-hint" class="email-typo-hint">
+                            <span id="email-typo-text"></span>
+                            <button type="button" id="email-typo-fix" class="typo-fix-btn">Fix</button>
+                        </div>
                     </div>
                     <div class="form-group">
                         <label for="institute_input">Institute</label>
@@ -771,19 +859,14 @@
                     </div>
                 </div>
 
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="shift_select">Shift</label>
-                        <select id="shift_select" name="shift" required>
-                            <option value="" disabled selected>Select Your Shift</option>
-                            <option value="Morning Shift">Morning Shift</option>
-                            <option value="Admin Shift">Admin Shift</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label for="travels_input">Number of Travels</label>
-                        <input type="number" id="travels_input" name="travels" value="1" readonly required class="locked-input">
-                    </div>
+                <div class="form-group">
+                    <label for="shift_select">Shift</label>
+                    <select id="shift_select" name="shift" required>
+                        <option value="" disabled selected>Select Your Shift</option>
+                        <option value="Morning Shift">Morning Shift</option>
+                        <option value="Admin Shift">Admin Shift</option>
+                    </select>
+                    <div id="shift-auto-hint" class="field-hint"></div>
                 </div>
 
                 <div class="step-header"><span class="step-num">3</span> Verification &amp; Uploads</div>
@@ -802,8 +885,8 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="passenger_photo_input">Passenger Photo</label>
-                    <input type="file" id="passenger_photo_input" name="passenger_photo" accept="image/*" required>
+                    <label for="passenger_photo_input">Passenger Photo (JPG, PNG, WEBP, HEIC)</label>
+                    <input type="file" id="passenger_photo_input" name="passenger_photo" accept="image/*,.heic,.heif" required>
                 </div>
 
                 <div class="form-group">
@@ -821,11 +904,14 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="screenshot_input">Payment Screenshot</label>
-                    <input type="file" id="screenshot_input" name="screenshot" accept="image/*" required>
+                    <label for="screenshot_input">Payment Screenshot (JPG, PNG, WEBP, HEIC)</label>
+                    <input type="file" id="screenshot_input" name="screenshot" accept="image/*,.heic,.heif" required>
                 </div>
 
-                <button type="submit" id="submit-btn" class="primary-btn">Submit Application</button>
+                <div class="btn-row">
+                    <button type="button" id="preview-pass-btn" class="secondary-btn">👁 Live Pass Preview</button>
+                    <button type="submit" id="submit-btn" class="primary-btn">Submit Application</button>
+                </div>
             </form>
         </section>
 
@@ -853,7 +939,7 @@
                         required
                     >
                 </div>
-                <button type="submit" class="primary-btn">Check Status</button>
+                <button type="submit" id="status-submit-btn" class="primary-btn">Check Status</button>
             </form>
 
             {% if lookup_error %}
@@ -892,6 +978,9 @@
                             {% endif %}
 
                             {% if pass['can_view_now'] %}
+                                <div class="brightness-tip">
+                                    ☀ Tip: Turn your screen brightness up when showing your pass to the conductor.
+                                </div>
                                 <div class="live-clock-card">
                                     <div class="live-clock-header">
                                         <span class="live-dot"></span>
@@ -940,8 +1029,19 @@
         <p class="portal-footer">Parul University Transport Cell • Temporary Bus Pass System</p>
     </main>
 
+    <!-- Live Pass Preview Modal -->
+    <div id="preview-modal" class="preview-modal" role="dialog" aria-modal="true" aria-label="Watermarked Pass Preview">
+        <div class="preview-modal-card">
+            <h3>Watermarked Live Preview</h3>
+            <p>Preview only — your official pass becomes active after admin approval.</p>
+            <img id="preview-pass-img" src="" alt="Pass Preview">
+            <button type="button" id="close-preview-btn" class="primary-btn" style="margin-top:12px;">Close Preview</button>
+        </div>
+    </div>
+
     <!-- Full-Screen Conductor Pass Overlay -->
     <div id="fullscreen-pass-overlay" class="fullscreen-pass-overlay" role="dialog" aria-modal="true" aria-label="Full-Screen Bus Pass">
+        <div class="fullscreen-brightness-pill">☀ Please raise screen brightness for quick verification</div>
         <img id="fullscreen-pass-img" src="" alt="Full-Screen Live Bus Pass">
         <button type="button" class="fullscreen-pass-close" id="close-fullscreen-pass">✕ Close Full-Screen</button>
     </div>
@@ -954,12 +1054,27 @@
             tabBtns.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
             panels.forEach(p => p.classList.toggle('active', p.id === targetId));
         }
-        tabBtns.forEach(btn => {
-            btn.addEventListener('click', () => activateTab(btn.dataset.target));
-        });
-        if (window.location.hash === '#status-section') {
-            activateTab('status-section');
-        }
+        tabBtns.forEach(btn => btn.addEventListener('click', () => activateTab(btn.dataset.target)));
+        if (window.location.hash === '#status-section') activateTab('status-section');
+
+        // --- Offline-Friendly Fallback ---
+        (function () {
+            const banner = document.getElementById('offline-banner');
+            const submitBtn = document.getElementById('submit-btn');
+            const previewBtn = document.getElementById('preview-pass-btn');
+            const statusBtn = document.getElementById('status-submit-btn');
+
+            function updateOnlineUI() {
+                const offline = !navigator.onLine;
+                if (banner) banner.classList.toggle('show', offline);
+                if (submitBtn) submitBtn.disabled = offline;
+                if (previewBtn) previewBtn.disabled = offline;
+                if (statusBtn) statusBtn.disabled = offline;
+            }
+            window.addEventListener('online', updateOnlineUI);
+            window.addEventListener('offline', updateOnlineUI);
+            updateOnlineUI();
+        })();
 
         // --- One-Click "Check Status" Magic Link Auto-Fill & Submit ---
         (function () {
@@ -980,6 +1095,61 @@
             }
         })();
 
+        // --- Auto-Fill Returning Students (localStorage) ---
+        (function () {
+            const STORAGE_KEY = 'pu_bus_pass_student_profile_v1';
+            const fields = {
+                name: document.getElementById('name_input'),
+                enrollment: document.getElementById('enrollment_input'),
+                contact: document.getElementById('contact_input'),
+                email: document.getElementById('email_input'),
+                institute: document.getElementById('institute_input'),
+                department: document.getElementById('department_input'),
+                residence: document.getElementById('residence_type')
+            };
+            const bar = document.getElementById('autofill-bar');
+            const clearBtn = document.getElementById('clear-autofill-btn');
+            const form = document.getElementById('bus-pass-form');
+
+            try {
+                const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+                if (saved && typeof saved === 'object') {
+                    let filledAny = false;
+                    Object.entries(fields).forEach(([k, el]) => {
+                        if (el && !el.value && saved[k]) {
+                            el.value = saved[k];
+                            filledAny = true;
+                        }
+                    });
+                    if (fields.residence && fields.residence.value) {
+                        fields.residence.dispatchEvent(new Event('change'));
+                    }
+                    if (filledAny && bar) bar.classList.add('show');
+                }
+            } catch (_) {}
+
+            if (form) {
+                form.addEventListener('submit', () => {
+                    try {
+                        const profile = {};
+                        Object.entries(fields).forEach(([k, el]) => {
+                            if (el && el.value) profile[k] = el.value.trim();
+                        });
+                        localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+                    } catch (_) {}
+                });
+            }
+
+            if (clearBtn) {
+                clearBtn.addEventListener('click', () => {
+                    localStorage.removeItem(STORAGE_KEY);
+                    Object.values(fields).forEach(el => { if (el) el.value = ''; });
+                    if (fields.residence) fields.residence.dispatchEvent(new Event('change'));
+                    if (bar) bar.classList.remove('show');
+                });
+            }
+        })();
+
         // --- Auto-Uppercase Enrollment & UTR ---
         ['enrollment_input', 'utr_input', 'search_enrollment_input'].forEach(id => {
             const el = document.getElementById(id);
@@ -989,10 +1159,53 @@
                 el.value = el.value.toUpperCase();
                 if (pos !== null) el.setSelectionRange(pos, pos);
             });
-            el.addEventListener('blur', () => {
-                el.value = el.value.trim().toUpperCase();
-            });
+            el.addEventListener('blur', () => { el.value = el.value.trim().toUpperCase(); });
         });
+
+        // --- Email Typo Catcher ---
+        (function () {
+            const emailEl = document.getElementById('email_input');
+            const hintBox = document.getElementById('email-typo-hint');
+            const hintText = document.getElementById('email-typo-text');
+            const fixBtn = document.getElementById('email-typo-fix');
+            if (!emailEl || !hintBox || !hintText || !fixBtn) return;
+
+            const typoMap = {
+                'gamil.com': 'gmail.com',
+                'gmial.com': 'gmail.com',
+                'gmal.com': 'gmail.com',
+                'gmail.co': 'gmail.com',
+                'gnail.com': 'gmail.com',
+                'yaho.com': 'yahoo.com',
+                'hotmial.com': 'hotmail.com',
+                'outlok.com': 'outlook.com',
+                'paruluniveristy.ac.in': 'paruluniversity.ac.in',
+                'paruluniversiy.ac.in': 'paruluniversity.ac.in',
+                'paruluniversity.ac.i': 'paruluniversity.ac.in',
+                'paruluniversity.com': 'paruluniversity.ac.in'
+            };
+
+            let suggestedEmail = '';
+            emailEl.addEventListener('blur', () => {
+                const val = emailEl.value.trim().toLowerCase();
+                const parts = val.split('@');
+                if (parts.length === 2 && typoMap[parts[1]]) {
+                    suggestedEmail = `${parts[0]}@${typoMap[parts[1]]}`;
+                    hintText.textContent = `Did you mean ${suggestedEmail}?`;
+                    hintBox.classList.add('show');
+                } else {
+                    suggestedEmail = '';
+                    hintBox.classList.remove('show');
+                }
+            });
+
+            fixBtn.addEventListener('click', () => {
+                if (suggestedEmail) {
+                    emailEl.value = suggestedEmail;
+                    hintBox.classList.remove('show');
+                }
+            });
+        })();
 
         // --- Auto-Scroll & Red Pulse on First Missing/Invalid Field ---
         (function () {
@@ -1029,19 +1242,53 @@
                 submitBtn.textContent = 'Submitting... Please wait';
             });
             window.addEventListener('pageshow', function () {
-                submitBtn.disabled = false;
-                submitBtn.textContent = 'Submit Application';
+                if (navigator.onLine) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = 'Submit Application';
+                }
             });
         }
 
-        // --- Destination Dropdown & Quick Swap Route Button ---
+        // --- Destination Dropdown, Swap Route & Auto-Shift Detection ---
         const fromType = document.getElementById('from_dest_type');
         const toType = document.getElementById('to_dest_type');
         const fromCityWrapper = document.getElementById('from_city_wrapper');
         const toCityWrapper = document.getElementById('to_city_wrapper');
         const fromCity = document.getElementById('from_city');
         const toCity = document.getElementById('to_city');
+        const shiftSelect = document.getElementById('shift_select');
+        const shiftAutoHint = document.getElementById('shift-auto-hint');
         const swapRouteBtn = document.getElementById('swap-route-btn');
+        let shiftManuallyChanged = false;
+
+        if (shiftSelect) {
+            shiftSelect.addEventListener('change', () => {
+                shiftManuallyChanged = true;
+                if (shiftAutoHint) shiftAutoHint.textContent = '';
+            });
+        }
+
+        function autoDetectShift() {
+            if (!shiftSelect || shiftManuallyChanged || !fromType.value) return;
+            const now = new Date();
+            const istStr = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false });
+            const [h, m] = istStr.split(':').map(Number);
+            const mins = h * 60 + m;
+
+            let suggested = '';
+            if (fromType.value === 'City') {
+                suggested = mins <= 8 * 60 ? 'Morning Shift' : 'Admin Shift';
+            } else if (fromType.value === 'Parul University') {
+                suggested = mins <= 16 * 60 ? 'Morning Shift' : 'Admin Shift';
+            }
+
+            if (suggested) {
+                shiftSelect.value = suggested;
+                if (shiftAutoHint) {
+                    shiftAutoHint.textContent = `Auto-selected ${suggested} based on direction & IST time (change if needed).`;
+                }
+            }
+        }
 
         function updateCityDropdowns() {
             if (fromType.value === 'City') {
@@ -1066,12 +1313,14 @@
             if (this.value === 'Parul University') toType.value = 'City';
             else if (this.value === 'City') toType.value = 'Parul University';
             updateCityDropdowns();
+            autoDetectShift();
         });
 
         toType.addEventListener('change', function () {
             if (this.value === 'Parul University') fromType.value = 'City';
             else if (this.value === 'City') fromType.value = 'Parul University';
             updateCityDropdowns();
+            autoDetectShift();
         });
 
         if (swapRouteBtn) {
@@ -1087,6 +1336,9 @@
                 fromCity.value = oldToCity;
                 toCity.value = oldFromCity;
 
+                shiftManuallyChanged = false;
+                autoDetectShift();
+
                 swapRouteBtn.classList.remove('spinning');
                 void swapRouteBtn.offsetWidth;
                 swapRouteBtn.classList.add('spinning');
@@ -1099,16 +1351,18 @@
         const gatePassWrapper = document.getElementById('gate_pass_wrapper');
         const gatePassInput = document.getElementById('gate_pass');
 
-        residenceType.addEventListener('change', function () {
-            if (this.value === 'Hostelite') {
-                gatePassWrapper.style.display = 'block';
-                gatePassInput.required = true;
-            } else {
-                gatePassWrapper.style.display = 'none';
-                gatePassInput.required = false;
-                gatePassInput.value = '';
-            }
-        });
+        if (residenceType) {
+            residenceType.addEventListener('change', function () {
+                if (this.value === 'Hostelite') {
+                    gatePassWrapper.style.display = 'block';
+                    gatePassInput.required = true;
+                } else {
+                    gatePassWrapper.style.display = 'none';
+                    gatePassInput.required = false;
+                    gatePassInput.value = '';
+                }
+            });
+        }
 
         // --- Instant "Same File Picked Twice" Guard ---
         (function () {
@@ -1134,7 +1388,7 @@
             });
         })();
 
-        // --- Selected File Pill with × Remove Button ---
+        // --- Selected File Pill with × Remove Button + Inline Preview ---
         (function () {
             function formatBytes(bytes) {
                 if (!bytes) return '0 B';
@@ -1142,13 +1396,17 @@
                 if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
                 return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
             }
+
             document.querySelectorAll('input[type="file"]').forEach((input) => {
-                const pillWrap = document.createElement('div');
-                input.insertAdjacentElement('afterend', pillWrap);
-                function renderPill() {
-                    pillWrap.innerHTML = '';
+                const metaWrap = document.createElement('div');
+                metaWrap.className = 'file-meta-wrap';
+                input.insertAdjacentElement('afterend', metaWrap);
+
+                function renderMeta() {
+                    metaWrap.innerHTML = '';
                     const file = input.files && input.files[0];
                     if (!file) return;
+
                     const pill = document.createElement('span');
                     pill.className = 'file-pill';
                     const name = document.createElement('span');
@@ -1163,23 +1421,73 @@
                     removeBtn.className = 'file-pill-remove';
                     removeBtn.textContent = '×';
                     removeBtn.title = 'Remove file';
-                    removeBtn.setAttribute('aria-label', 'Remove selected file');
                     removeBtn.addEventListener('click', () => {
                         input.value = '';
-                        pillWrap.innerHTML = '';
+                        metaWrap.innerHTML = '';
                         input.dispatchEvent(new Event('change', { bubbles: true }));
                     });
                     pill.append(name, size, removeBtn);
-                    pillWrap.appendChild(pill);
+                    metaWrap.appendChild(pill);
+
+                    const lowerName = file.name.toLowerCase();
+                    if (lowerName.endsWith('.heic') || lowerName.endsWith('.heif')) {
+                        const note = document.createElement('span');
+                        note.className = 'heic-note';
+                        note.textContent = 'HEIC photo selected — it will be auto-converted to JPG on preview & submit.';
+                        metaWrap.appendChild(note);
+                    } else if (file.type.startsWith('image/')) {
+                        const img = document.createElement('img');
+                        img.className = 'inline-img-preview';
+                        img.alt = 'Selected file preview';
+                        img.src = URL.createObjectURL(file);
+                        img.onload = () => URL.revokeObjectURL(img.src);
+                        metaWrap.appendChild(img);
+                    }
                 }
-                input.addEventListener('change', renderPill);
+
+                input.addEventListener('change', renderMeta);
                 if (input.form) {
-                    input.form.addEventListener('reset', () => setTimeout(() => { pillWrap.innerHTML = ''; }, 0));
+                    input.form.addEventListener('reset', () => setTimeout(() => { metaWrap.innerHTML = ''; }, 0));
                 }
             });
         })();
 
-        // --- Live Unlock / Expiry Countdown (IST-Synced, with Seconds) ---
+        // --- Live Watermarked Pass Preview (/preview_pass) ---
+        (function () {
+            const previewBtn = document.getElementById('preview-pass-btn');
+            const previewModal = document.getElementById('preview-modal');
+            const previewImg = document.getElementById('preview-pass-img');
+            const closeBtn = document.getElementById('close-preview-btn');
+            const form = document.getElementById('bus-pass-form');
+            if (!previewBtn || !previewModal || !previewImg || !form) return;
+
+            previewBtn.addEventListener('click', async () => {
+                previewBtn.disabled = true;
+                previewBtn.textContent = 'Rendering...';
+                try {
+                    const fd = new FormData(form);
+                    const resp = await fetch('/preview_pass', { method: 'POST', body: fd });
+                    if (!resp.ok) throw new Error('Preview failed');
+                    const blob = await resp.blob();
+                    const objUrl = URL.createObjectURL(blob);
+                    previewImg.onload = () => URL.revokeObjectURL(objUrl);
+                    previewImg.src = objUrl;
+                    previewModal.classList.add('open');
+                } catch (err) {
+                    alert('Could not generate live preview right now. Please check your photo and connection.');
+                } finally {
+                    previewBtn.disabled = !navigator.onLine;
+                    previewBtn.textContent = '👁 Live Pass Preview';
+                }
+            });
+
+            if (closeBtn) closeBtn.addEventListener('click', () => previewModal.classList.remove('open'));
+            previewModal.addEventListener('click', (e) => {
+                if (e.target === previewModal) previewModal.classList.remove('open');
+            });
+        })();
+
+        // --- Live Unlock / Expiry Countdown (IST-Synced, Loop-Safe) ---
         (function () {
             const boxes = document.querySelectorAll('.countdown-box');
             if (!boxes.length) return;
@@ -1202,7 +1510,9 @@
                     return;
                 }
                 const offsetMs = serverNowMs - Date.now();
-                let reloaded = false;
+                const startedBeforeEnd = (Date.now() + offsetMs) < endMs;
+                const reloadKey = `pu_pass_reloaded_${endMs}`;
+                let timer = null;
 
                 function tick() {
                     const now = Date.now() + offsetMs;
@@ -1228,15 +1538,18 @@
                         box.style.borderColor = '#cbd5e1';
                         box.style.color = '#475569';
                         box.textContent = '⏹ Pass Window Expired';
-                        if (!reloaded) {
-                            reloaded = true;
+                        clearInterval(timer);
+
+                        const statusPanel = document.getElementById('status-section');
+                        const isStatusVisible = statusPanel && statusPanel.classList.contains('active');
+                        if (startedBeforeEnd && isStatusVisible && !sessionStorage.getItem(reloadKey)) {
+                            sessionStorage.setItem(reloadKey, '1');
                             setTimeout(() => window.location.reload(), 1500);
                         }
-                        clearInterval(timer);
                     }
                 }
                 tick();
-                const timer = setInterval(tick, 1000);
+                if (startedBeforeEnd) timer = setInterval(tick, 1000);
             });
         })();
 
@@ -1347,9 +1660,7 @@
                 }
             });
 
-            passWrappers.forEach(w => {
-                w.addEventListener('click', () => setPassBlur(false));
-            });
+            passWrappers.forEach(w => w.addEventListener('click', () => setPassBlur(false)));
         }
     </script>
 </body>
