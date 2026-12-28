@@ -1,921 +1,557 @@
 <!DOCTYPE html>
-
 <html lang="en">
-
 <head>
-
     <meta charset="UTF-8">
-
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
     <title>Temporary Bus Pass Application</title>
-
     <style>
-
-        body { font-family: Arial, sans-serif; margin: 30px; background-color: #f4f6f9; color: #333; }
-
-        .container { max-width: 600px; background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin: 0 auto 30px auto; }
-
+        body { font-family: Arial, sans-serif; margin: 20px; background-color: #f4f6f9; color: #333; }
+        .container { max-width: 600px; background: white; padding: 24px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin: 0 auto 24px auto; }
         .form-group { margin-bottom: 15px; }
-
-        label { display: block; font-weight: bold; margin-bottom: 5px; }
-
-        input, select { width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; background-color: white; font-size: 14px; }
-
+        label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 14px; }
+        input, select { width: 100%; padding: 9px; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; background-color: white; font-size: 14px; }
+        .hint { font-size: 12px; color: #666; margin-top: 4px; display: block; }
         .locked-input { background-color: #e9ecef; cursor: not-allowed; }
-
         .conditional-field { display: none; margin-top: 8px; }
-
-        button { background-color: #002b5b; color: white; padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; width: 100%; font-size: 16px; }
-
+        button { background-color: #002b5b; color: white; padding: 11px 15px; border: none; border-radius: 4px; cursor: pointer; width: 100%; font-size: 16px; font-weight: bold; }
         button:disabled { background-color: #6c757d; cursor: not-allowed; opacity: 0.85; }
-
         .flash-msg { padding: 10px 12px; border-radius: 4px; font-weight: bold; margin-bottom: 15px; font-size: 14px; }
-
         .flash-msg.success { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
-
         .flash-msg.error { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
-
         .payment-link-btn {
-
             display: block;
-
             text-align: center;
-
             background-color: #28a745;
-
             color: white;
-
             padding: 12px 15px;
-
             border-radius: 6px;
-
             text-decoration: none;
-
             font-weight: bold;
-
             font-size: 16px;
-
             margin-bottom: 20px;
-
         }
-
         .payment-link-btn:hover { background-color: #218838; }
-
-        .status-box { background: #eef2f7; padding: 15px; border-left: 5px solid #002b5b; margin-top: 15px; border-radius: 4px; }
-
-        .badge { padding: 4px 8px; border-radius: 4px; color: white; font-weight: bold; display: inline-block; }
-
+        .status-box { background: #eef2f7; padding: 15px; border-left: 5px solid #002b5b; margin-top: 15px; border-radius: 4px; font-size: 14px; }
+        .status-box p { margin: 0 0 6px 0; }
+        .badge { padding: 3px 8px; border-radius: 4px; color: white; font-weight: bold; display: inline-block; font-size: 12px; }
         .Pending { background-color: #f0ad4e; }
-
         .Approved { background-color: #5cb85c; }
-
         .Rejected { background-color: #d9534f; }
-
         .Expired { background-color: #6c757d; }
-
         .shift-notice { margin-top: 10px; padding: 10px; background-color: #fff3cd; border: 1px solid #ffeeba; color: #856404; border-radius: 4px; font-size: 14px; }
-
-
+        .reject-notice { margin-top: 10px; padding: 10px; background-color: #f8d7da; border: 1px solid #f5c6cb; color: #721c24; border-radius: 4px; font-size: 14px; }
 
         /* Live Clock Banner */
-
         .live-clock-card {
-
             background: linear-gradient(135deg, #002b5b, #004080);
-
             color: #fff;
-
             padding: 12px 15px;
-
             border-radius: 6px 6px 0 0;
-
             margin-top: 15px;
-
             text-align: center;
-
         }
-
         .live-clock-header {
-
             display: flex;
-
             align-items: center;
-
             justify-content: center;
-
             gap: 8px;
-
             font-size: 12px;
-
             letter-spacing: 1px;
-
             text-transform: uppercase;
-
             opacity: 0.9;
-
         }
-
         .live-dot {
-
             display: inline-block;
-
             width: 10px;
-
             height: 10px;
-
             background: #2ecc71;
-
             border-radius: 50%;
-
             box-shadow: 0 0 8px #2ecc71;
-
             animation: pulse 1s infinite;
-
         }
-
         .live-clock-time {
-
             font-family: 'Courier New', monospace;
-
             font-size: 24px;
-
             font-weight: bold;
-
             letter-spacing: 1.5px;
-
             margin: 4px 0 2px 0;
-
         }
-
-        .live-clock-date {
-
-            font-size: 12px;
-
-            opacity: 0.85;
-
-        }
-
+        .live-clock-date { font-size: 12px; opacity: 0.85; }
         @keyframes pulse {
-
             0%, 100% { opacity: 1; transform: scale(1); }
-
             50% { opacity: 0.35; transform: scale(0.8); }
-
         }
-
-
 
         /* Anti-Screenshot & Watermark Layers */
-
         .pass-wrapper {
-
             position: relative;
-
             overflow: hidden;
-
             user-select: none;
-
             -webkit-user-select: none;
-
             -webkit-touch-callout: none;
-
             border-radius: 0 0 6px 6px;
-
             box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-
         }
-
         .pass-wrapper img {
-
             width: 100%;
-
             height: auto;
-
             display: block;
-
             pointer-events: none;
-
             transition: filter 0.15s ease;
-
         }
-
-        .pass-wrapper.blurred img {
-
-            filter: blur(28px);
-
-        }
-
-        .pass-shield {
-
-            position: absolute;
-
-            inset: 0;
-
-            z-index: 15;
-
-            background: transparent;
-
-        }
-
+        .pass-wrapper.blurred img { filter: blur(28px); }
+        .pass-shield { position: absolute; inset: 0; z-index: 15; background: transparent; }
         .watermark-layer {
-
             position: absolute;
-
             inset: 0;
-
             z-index: 12;
-
             pointer-events: none;
-
             display: flex;
-
             align-items: center;
-
             justify-content: center;
-
             overflow: hidden;
-
         }
-
         .watermark-band {
-
             white-space: nowrap;
-
             font-size: 15px;
-
             font-weight: bold;
-
             letter-spacing: 2px;
-
             color: rgba(0, 43, 91, 0.28);
-
             transform: rotate(-25deg);
-
             animation: slideWatermark 6s linear infinite;
-
         }
-
         @keyframes slideWatermark {
-
             0% { transform: rotate(-25deg) translateX(-25%); }
-
             50% { transform: rotate(-25deg) translateX(25%); }
-
             100% { transform: rotate(-25deg) translateX(-25%); }
-
         }
-
         .blur-warning {
-
             display: none;
-
             position: absolute;
-
             inset: 0;
-
             z-index: 20;
-
             background: rgba(0, 0, 0, 0.78);
-
             color: #fff;
-
             font-weight: bold;
-
             font-size: 16px;
-
             align-items: center;
-
             justify-content: center;
-
             text-align: center;
-
             padding: 20px;
-
         }
-
-        .pass-wrapper.blurred .blur-warning {
-
-            display: flex;
-
-        }
-
-
-
-        /* Block Print / Save-as-PDF */
+        .pass-wrapper.blurred .blur-warning { display: flex; }
 
         @media print {
-
             body { display: none !important; }
-
         }
-
+        @media (max-width: 600px) {
+            body { margin: 10px; }
+            .container { padding: 16px; }
+            .live-clock-time { font-size: 20px; }
+        }
     </style>
-
 </head>
-
 <body>
-
     <div class="container">
-
         <h2>Apply for Temporary Bus Pass</h2>
 
-
-
         <a href="https://smartpay.easebuzz.in/57364/PUCBI" target="_blank" rel="noopener noreferrer" class="payment-link-btn">
-
             Payment Link
-
         </a>
 
-
-
         {% with messages = get_flashed_messages(with_categories=true) %}
-
             {% if messages %}
-
                 {% for category, msg in messages %}
-
                     <p class="flash-msg {{ category }}">{{ msg }}</p>
-
                 {% endfor %}
-
             {% endif %}
-
         {% endwith %}
 
-        
-
         <form id="bus-pass-form" action="/submit" method="POST" enctype="multipart/form-data">
-
-            <div class="form-group"><label>Full Name</label><input type="text" name="name" placeholder="Enter Your Full Name" required></div>
-
-            <div class="form-group"><label>Enrollment Number / MIS ID</label><input type="text" name="enrollment" placeholder="Enter Your University ID" required></div>
-
-            <div class="form-group"><label>Contact</label><input type="text" name="contact" placeholder="Enter Your Contact Number" required></div>
-
-            <div class="form-group"><label>University Email</label><input type="email" name="email" placeholder="Enter Your E-Mail" required></div>
-
-            <div class="form-group"><label>Date</label><input type="date" name="date" value="{{ today_ist }}" readonly required class="locked-input"></div>
-
-            <div class="form-group"><label>Institute</label><input type="text" name="institute" placeholder="Enter Your Institute" required></div>
-
-            <div class="form-group"><label>Department</label><input type="text" name="department" placeholder="Enter Your Department" required></div>
-
-            <div class="form-group"><label>Date of Travel</label><input type="date" name="travel_date" required></div>
-
-
+            <div class="form-group">
+                <label>Full Name</label>
+                <input type="text" name="name" placeholder="Enter Your Full Name" required>
+            </div>
+            <div class="form-group">
+                <label>Enrollment Number / MIS ID</label>
+                <input
+                    type="text"
+                    id="enrollment_input"
+                    name="enrollment"
+                    placeholder="e.g. 2403031240001 or 26UG123456"
+                    pattern="(\d{13}|26([Uu][Gg]|[Pp][Gg])\d{6})"
+                    maxlength="13"
+                    title="Enter a 13-digit number, or 26UG / 26PG followed by 6 digits"
+                    required
+                >
+                <span class="hint">Allowed: 13 digits, or 26UG / 26PG followed by 6 digits (10 chars).</span>
+            </div>
+            <div class="form-group">
+                <label>Contact</label>
+                <input type="text" name="contact" placeholder="Enter Your Contact Number" required>
+            </div>
+            <div class="form-group">
+                <label>University Email</label>
+                <input type="email" name="email" placeholder="Enter Your E-Mail" required>
+            </div>
+            <div class="form-group">
+                <label>Date</label>
+                <input type="date" name="date" value="{{ today_ist }}" readonly required class="locked-input">
+            </div>
+            <div class="form-group">
+                <label>Institute</label>
+                <input type="text" name="institute" placeholder="Enter Your Institute" required>
+            </div>
+            <div class="form-group">
+                <label>Department</label>
+                <input type="text" name="department" placeholder="Enter Your Department" required>
+            </div>
+            <div class="form-group">
+                <label>Date of Travel</label>
+                <input type="date" name="travel_date" min="{{ today_ist }}" required>
+            </div>
 
             <div class="form-group">
-
                 <label>From Destination</label>
-
                 <select id="from_dest_type" name="from_dest_type" required>
-
                     <option value="" disabled selected>Select From Destination</option>
-
                     <option value="Parul University">Parul University</option>
-
                     <option value="City">City</option>
-
                 </select>
-
                 <div id="from_city_wrapper" class="conditional-field">
-
                     <select id="from_city" name="from_city">
-
                         <option value="" disabled selected>Select City</option>
-
                         <option value="Nadiad">Nadiad</option>
-
                         <option value="Anand">Anand</option>
-
                         <option value="Bharuch">Bharuch</option>
-
                         <option value="Karjan">Karjan</option>
-
                         <option value="Dabhoi">Dabhoi</option>
-
                         <option value="Halol">Halol</option>
-
                         <option value="Godhra">Godhra</option>
-
                     </select>
-
                 </div>
-
             </div>
 
-
-
             <div class="form-group">
-
                 <label>To Destination</label>
-
                 <select id="to_dest_type" name="to_dest_type" required>
-
                     <option value="" disabled selected>Select To Destination</option>
-
                     <option value="Parul University">Parul University</option>
-
                     <option value="City">City</option>
-
                 </select>
-
                 <div id="to_city_wrapper" class="conditional-field">
-
                     <select id="to_city" name="to_city">
-
                         <option value="" disabled selected>Select City</option>
-
                         <option value="Nadiad">Nadiad</option>
-
                         <option value="Anand">Anand</option>
-
                         <option value="Bharuch">Bharuch</option>
-
                         <option value="Karjan">Karjan</option>
-
                         <option value="Dabhoi">Dabhoi</option>
-
                         <option value="Halol">Halol</option>
-
                         <option value="Godhra">Godhra</option>
-
                     </select>
-
                 </div>
-
             </div>
 
-
-
             <div class="form-group">
-
                 <label>Shift</label>
-
                 <select name="shift" required>
-
                     <option value="" disabled selected>Select Your Shift</option>
-
                     <option value="Morning Shift">Morning Shift</option>
-
                     <option value="Admin Shift">Admin Shift</option>
-
                 </select>
-
             </div>
 
-
-
             <div class="form-group">
-
                 <label>Number of Travels</label>
-
                 <input type="number" name="travels" value="1" readonly required class="locked-input">
-
             </div>
-
-
 
             <div class="form-group">
-
                 <label>Hostelite or Outsider</label>
-
                 <select id="residence_type" name="residence_type" required>
-
                     <option value="" disabled selected>Select Hostelite or Outsider</option>
-
                     <option value="Hostelite">Hostelite</option>
-
                     <option value="Outsider">Outsider</option>
-
                 </select>
-
                 <div id="gate_pass_wrapper" class="conditional-field">
-
                     <label style="margin-top: 10px;">Upload Gate Pass (PDF Only)</label>
-
                     <input type="file" id="gate_pass" name="gate_pass" accept="application/pdf,.pdf">
-
                 </div>
-
             </div>
 
+            <div class="form-group">
+                <label>Passenger Photo</label>
+                <input type="file" name="passenger_photo" accept="image/*" required>
+            </div>
 
+            <div class="form-group">
+                <label>Payment UTR / Ref Number</label>
+                <input
+                    type="text"
+                    id="utr_input"
+                    name="utr_number"
+                    placeholder="Enter Unique UTR / Easebuzz Ref ID"
+                    pattern="[A-Za-z0-9][A-Za-z0-9\-_]{5,39}"
+                    maxlength="40"
+                    title="Enter 6 to 40 letters or digits from your payment receipt"
+                    required
+                >
+                <span class="hint">Must be unique—each payment receipt can only be used once.</span>
+            </div>
 
-            <div class="form-group"><label>Passenger Photo</label><input type="file" name="passenger_photo" accept="image/*" required></div>
-
-            <div class="form-group"><label>Payment Screenshot</label><input type="file" name="screenshot" accept="image/*" required></div>
-
-
+            <div class="form-group">
+                <label>Payment Screenshot</label>
+                <input type="file" name="screenshot" accept="image/*" required>
+            </div>
 
             <button type="submit" id="submit-btn">Submit Request</button>
-
         </form>
-
     </div>
-
-
 
     <div class="container">
-
         <h2>Check Status</h2>
-
-        <form action="/" method="GET">
-
-            <input type="email" name="search_email" placeholder="Enter University Email" required>
-
-            <button type="submit" style="margin-top: 10px;">Check Status</button>
-
+        <form id="status-form" action="/" method="GET">
+            <div class="form-group">
+                <label>University Email</label>
+                <input type="email" name="search_email" value="{{ search_email }}" placeholder="Enter University Email" required>
+            </div>
+            <div class="form-group">
+                <label>Enrollment Number / MIS ID</label>
+                <input
+                    type="text"
+                    id="search_enrollment_input"
+                    name="search_enrollment"
+                    value="{{ search_enrollment }}"
+                    placeholder="e.g. 2403031240001 or 26UG123456"
+                    pattern="(\d{13}|26([Uu][Gg]|[Pp][Gg])\d{6})"
+                    maxlength="13"
+                    title="Enter a 13-digit number, or 26UG / 26PG followed by 6 digits"
+                    required
+                >
+            </div>
+            <button type="submit">Check Status</button>
         </form>
 
-
-
-        {% if search_query %}
-
+        {% if lookup_error %}
+            <div class="status-box" style="border-left-color: #d9534f;">
+                <p style="margin: 0; color: #721c24;"><strong>{{ lookup_error }}</strong></p>
+            </div>
+        {% elif lookup_attempted %}
             {% if user_passes %}
-
                 {% for pass in user_passes %}
-
                 <div class="status-box">
-
-                    <p style="margin: 0 0 5px 0;"><strong>Pass ID:</strong> {{ pass['ID'] }}</p>
-
-                    <p style="margin: 0 0 5px 0;"><strong>Route:</strong> {{ pass['From Destination'] }} → {{ pass['To Destination'] }}</p>
-
-                    <p style="margin: 0 0 5px 0;"><strong>Shift:</strong> {{ pass['Shift'] }}</p>
-
-                    <p style="margin: 0 0 5px 0;"><strong>Date of Travel:</strong> {{ pass['display_travel_date'] }}</p>
-
-                    <p style="margin: 0 0 5px 0;">Status: <span class="badge {{ pass['Status'] }}">{{ pass['Status'] }}</span></p>
-
-                    
+                    <p><strong>Pass ID:</strong> {{ pass['ID'] }}</p>
+                    <p><strong>Route:</strong> {{ pass['From Destination'] }} → {{ pass['To Destination'] }}</p>
+                    <p><strong>Shift:</strong> {{ pass['Shift'] }}</p>
+                    <p><strong>Date of Travel:</strong> {{ pass['display_travel_date'] }}</p>
+                    <p><strong>UTR / Ref:</strong> {{ pass['UTR Number'] or '—' }}</p>
+                    <p>Status: <span class="badge {{ pass['Status'] }}">{{ pass['Status'] }}</span></p>
 
                     {% if pass['Status'] == 'Approved' %}
-
                         {% if pass['can_view_now'] %}
-
                             <div class="live-clock-card">
-
                                 <div class="live-clock-header">
-
                                     <span class="live-dot"></span>
-
                                     <span>LIVE VERIFIED PASS (IST)</span>
-
                                 </div>
-
                                 <div class="live-clock-time">--:--:-- --</div>
-
                                 <div class="live-clock-date">Loading server time...</div>
-
                             </div>
-
                             <div class="pass-wrapper" oncontextmenu="return false;">
-
                                 <div class="watermark-layer">
-
                                     <div class="watermark-band" data-base="{{ pass['Enrollment ID'] }} • {{ pass['ID'] }}">
-
                                         {{ pass['Enrollment ID'] }} • {{ pass['ID'] }}
-
                                     </div>
-
                                 </div>
-
                                 <div class="pass-shield" oncontextmenu="return false;"></div>
-
                                 <div class="blur-warning">Screen protected.<br>Tap/focus this window to view pass.</div>
-
-                                <img src="/view_pass/{{ pass['ID'] }}" alt="Temporary Bus Pass" draggable="false">
-
+                                <img src="/view_pass/{{ pass['ID'] }}?t={{ pass['view_token'] }}" alt="Temporary Bus Pass" draggable="false">
                             </div>
-
                         {% else %}
-
                             <div class="shift-notice">
-
                                 Your pass is <strong>Approved</strong>, but it is only visible during your allotted <strong>{{ pass['Shift'] }}</strong> timing:<br>
-
-                                <strong>{{ pass['shift_timing_label'] }}</strong>
-
+                                <strong>{{ pass['shift_timing_label'] }} IST</strong>
                             </div>
-
                         {% endif %}
-
+                    {% elif pass['Status'] == 'Rejected' %}
+                        <div class="reject-notice">
+                            <strong>Reason for Rejection:</strong><br>
+                            {{ pass['Rejection Reason'] or 'Application details or payment proof could not be verified.' }}
+                        </div>
                     {% elif pass['Status'] == 'Expired' %}
-
                         <p style="margin: 8px 0 0 0; color: #6c757d; font-size: 14px;">This pass expired after {{ pass['display_travel_date'] }} and is no longer visible.</p>
-
                     {% endif %}
-
                 </div>
-
                 {% endfor %}
-
             {% else %}
-
                 <div class="status-box" style="border-left-color: #d9534f;">
-
-                    <p style="margin: 0;">No application found for <strong>{{ search_query }}</strong>. Make sure you entered the exact email used during submission.</p>
-
+                    <p style="margin: 0;">No application found matching both <strong>{{ search_email }}</strong> and <strong>{{ search_enrollment }}</strong>.</p>
                 </div>
-
             {% endif %}
-
         {% endif %}
-
     </div>
 
-
-
     <script>
+        // --- Auto-Uppercase Enrollment & UTR ---
+        ['enrollment_input', 'utr_input', 'search_enrollment_input'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('input', () => {
+                const pos = el.selectionStart;
+                el.value = el.value.toUpperCase();
+                if (pos !== null) el.setSelectionRange(pos, pos);
+            });
+            el.addEventListener('blur', () => {
+                el.value = el.value.trim().toUpperCase();
+            });
+        });
 
         // --- Prevent Double-Click Submissions ---
-
         const busPassForm = document.getElementById('bus-pass-form');
-
         const submitBtn = document.getElementById('submit-btn');
-
         if (busPassForm && submitBtn) {
-
             busPassForm.addEventListener('submit', function () {
-
                 submitBtn.disabled = true;
-
                 submitBtn.textContent = 'Submitting... Please wait';
-
             });
-
+            window.addEventListener('pageshow', function () {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Submit Request';
+            });
         }
-
-
 
         // --- Destination Dropdown Logic ---
-
         const fromType = document.getElementById('from_dest_type');
-
         const toType = document.getElementById('to_dest_type');
-
         const fromCityWrapper = document.getElementById('from_city_wrapper');
-
         const toCityWrapper = document.getElementById('to_city_wrapper');
-
         const fromCity = document.getElementById('from_city');
-
         const toCity = document.getElementById('to_city');
 
-
-
         function updateCityDropdowns() {
-
             if (fromType.value === 'City') {
-
                 fromCityWrapper.style.display = 'block';
-
                 fromCity.required = true;
-
             } else {
-
                 fromCityWrapper.style.display = 'none';
-
                 fromCity.required = false;
-
                 fromCity.value = '';
-
             }
-
-
 
             if (toType.value === 'City') {
-
                 toCityWrapper.style.display = 'block';
-
                 toCity.required = true;
-
             } else {
-
                 toCityWrapper.style.display = 'none';
-
                 toCity.required = false;
-
                 toCity.value = '';
-
             }
-
         }
-
-
 
         fromType.addEventListener('change', function () {
-
             if (this.value === 'Parul University') toType.value = 'City';
-
             else if (this.value === 'City') toType.value = 'Parul University';
-
             updateCityDropdowns();
-
         });
-
-
 
         toType.addEventListener('change', function () {
-
             if (this.value === 'Parul University') fromType.value = 'City';
-
             else if (this.value === 'City') fromType.value = 'Parul University';
-
             updateCityDropdowns();
-
         });
-
-
 
         // --- Hostelite / Outsider Gate Pass Logic ---
-
         const residenceType = document.getElementById('residence_type');
-
         const gatePassWrapper = document.getElementById('gate_pass_wrapper');
-
         const gatePassInput = document.getElementById('gate_pass');
 
-
-
         residenceType.addEventListener('change', function () {
-
             if (this.value === 'Hostelite') {
-
                 gatePassWrapper.style.display = 'block';
-
                 gatePassInput.required = true;
-
             } else {
-
                 gatePassWrapper.style.display = 'none';
-
                 gatePassInput.required = false;
-
                 gatePassInput.value = '';
-
             }
-
         });
 
-
-
         // --- Server-Synced Live IST Clock & Anti-Screenshot Deterrents ---
-
         const SERVER_TIME_MS = {{ server_time_ms }};
-
         const CLOCK_OFFSET_MS = SERVER_TIME_MS - Date.now();
 
-
-
         const passWrappers = document.querySelectorAll('.pass-wrapper');
-
         const clockTimeEls = document.querySelectorAll('.live-clock-time');
-
         const clockDateEls = document.querySelectorAll('.live-clock-date');
-
         const watermarkEls = document.querySelectorAll('.watermark-band');
 
-
-
         function updateLiveClock() {
-
             if (!clockTimeEls.length) return;
-
             const syncedNow = new Date(Date.now() + CLOCK_OFFSET_MS);
 
-
-
             const timeStr = new Intl.DateTimeFormat('en-IN', {
-
                 timeZone: 'Asia/Kolkata',
-
                 hour: '2-digit',
-
                 minute: '2-digit',
-
                 second: '2-digit',
-
                 hour12: true
-
             }).format(syncedNow).toUpperCase();
 
-
-
             const dateStr = new Intl.DateTimeFormat('en-IN', {
-
                 timeZone: 'Asia/Kolkata',
-
                 weekday: 'short',
-
                 day: '2-digit',
-
                 month: 'short',
-
                 year: 'numeric'
-
             }).format(syncedNow);
 
-
-
             clockTimeEls.forEach(el => el.textContent = timeStr + ' IST');
-
             clockDateEls.forEach(el => el.textContent = dateStr);
-
             watermarkEls.forEach(el => {
-
                 const base = el.getAttribute('data-base') || '';
-
                 el.textContent = `${base} • ${timeStr} IST`;
-
             });
-
         }
-
-
 
         if (clockTimeEls.length) {
-
             updateLiveClock();
-
             setInterval(updateLiveClock, 1000);
-
         }
-
-
 
         function setPassBlur(shouldBlur) {
-
             passWrappers.forEach(w => {
-
                 if (shouldBlur) w.classList.add('blurred');
-
                 else w.classList.remove('blurred');
-
             });
-
         }
-
-
 
         if (passWrappers.length) {
-
             window.addEventListener('blur', () => setPassBlur(true));
-
             window.addEventListener('focus', () => setPassBlur(false));
-
             document.addEventListener('visibilitychange', () => setPassBlur(document.hidden));
 
-
-
             document.addEventListener('keydown', function (e) {
-
                 const key = e.key.toLowerCase();
-
                 if (
-
                     e.key === 'PrintScreen' ||
-
                     e.key === 'F12' ||
-
                     (e.ctrlKey && (key === 'p' || key === 's' || key === 'u')) ||
-
                     (e.metaKey && e.shiftKey && (key === '3' || key === '4' || key === '5'))
-
                 ) {
-
                     e.preventDefault();
-
                     setPassBlur(true);
-
                     if (navigator.clipboard && navigator.clipboard.writeText) {
-
                         navigator.clipboard.writeText('').catch(() => {});
-
                     }
-
                     setTimeout(() => setPassBlur(false), 3000);
-
                 }
-
             });
-
-
 
             passWrappers.forEach(w => {
-
                 w.addEventListener('click', () => setPassBlur(false));
-
             });
-
         }
-
     </script>
-
 </body>
-
 </html>
