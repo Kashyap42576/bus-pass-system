@@ -9,16 +9,28 @@
         body { font-family: Arial, sans-serif; margin: 0; padding: 16px; background-color: #f4f6f9; color: #222; }
         .top-bar {
             display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-            gap: 12px; background: #002b5b; color: #fff; padding: 14px 18px; border-radius: 8px; margin-bottom: 16px;
+            gap: 12px; background: linear-gradient(135deg, #002b5b, #004e64); color: #fff;
+            padding: 14px 18px; border-radius: 8px; margin-bottom: 16px;
+            border-bottom: 3px solid #f5a623;
         }
         .top-bar h2 { margin: 0; font-size: 20px; }
         .top-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-        .email-pill {
-            font-size: 11px; padding: 4px 8px; border-radius: 12px; font-weight: bold;
-            background: rgba(255,255,255,0.18);
+        .top-actions form { margin: 0; }
+        .email-pill, .live-pill {
+            font-size: 11px; padding: 4px 9px; border-radius: 12px; font-weight: bold;
+            background: rgba(255,255,255,0.18); display: inline-flex; align-items: center; gap: 5px;
         }
         .email-pill.on { background: #28a745; }
         .email-pill.off { background: #d9534f; }
+        .live-pill { background: rgba(0, 168, 150, 0.35); border: 1px solid rgba(255,255,255,0.28); }
+        .live-dot {
+            width: 8px; height: 8px; border-radius: 50%; background: #2ecc71;
+            box-shadow: 0 0 6px #2ecc71; animation: pulseDot 1.6s infinite;
+        }
+        @keyframes pulseDot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.4; transform: scale(0.8); }
+        }
 
         .btn {
             display: inline-block; padding: 7px 12px; color: #fff; text-decoration: none;
@@ -30,6 +42,7 @@
         .btn-secondary { background-color: #6c757d; }
         .btn-light { background-color: #fff; color: #002b5b; }
         .btn-warning { background-color: #e67e22; }
+        .btn-logout { background-color: #f5a623; color: #002b5b; }
         .btn:hover { opacity: 0.92; }
 
         .flash-msg { padding: 10px 14px; border-radius: 6px; font-weight: bold; margin-bottom: 14px; font-size: 14px; }
@@ -124,7 +137,7 @@
         .modal-box textarea { width: 100%; min-height: 75px; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; margin-bottom: 12px; }
         .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-        .meta-line { font-size: 12px; color: #555; margin-bottom: 10px; }
+        .meta-line { font-size: 12px; color: #555; margin-bottom: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 
         @media (max-width: 768px) {
             body { padding: 10px; }
@@ -138,11 +151,18 @@
     <div class="top-bar">
         <h2>PU Bus Pass Admin Dashboard</h2>
         <div class="top-actions">
+            <span class="live-pill" id="live-status" title="Auto-updates every 7 seconds">
+                <span class="live-dot"></span> Live
+            </span>
             <span class="email-pill {{ 'on' if email_ready else 'off' }}">
                 Email: {{ 'Ready' if email_ready else 'Not Configured' }}
             </span>
             <a href="{{ url_for('admin_dashboard', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q, refresh=1) }}" class="btn btn-light">↻ Refresh</a>
             <a href="{{ url_for('admin_export_csv', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q) }}" class="btn btn-approve">⬇ Export CSV</a>
+            <form method="POST" action="{{ url_for('admin_logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-logout">Logout</button>
+            </form>
         </div>
     </div>
 
@@ -155,7 +175,7 @@
     {% endwith %}
 
     <!-- Daily Bus Headcount -->
-    <div class="panel">
+    <div class="panel" id="live-headcount">
         <div class="panel-header">
             <h3>Daily Bus Headcount — {{ headcount.date }}</h3>
             <span style="font-size:12px;color:#555;">Approved passes grouped by direction &amp; city</span>
@@ -180,7 +200,7 @@
 
     <!-- Tabs & Filters -->
     <div class="panel">
-        <div class="tabs">
+        <div class="tabs" id="live-tabs">
             {% for tab in ['All', 'Pending', 'Approved', 'Rejected', 'Expired'] %}
             <a href="{{ url_for('admin_dashboard', status=tab, date=date_f, shift=shift_f, city=city_f, q=search_q) }}"
                class="tab {{ 'active' if status_f == tab else '' }}">
@@ -189,7 +209,7 @@
             {% endfor %}
         </div>
 
-        <form method="GET" action="{{ url_for('admin_dashboard') }}" class="filters">
+        <form method="GET" action="{{ url_for('admin_dashboard') }}" class="filters" id="filter-form">
             <input type="hidden" name="status" value="{{ status_f }}">
             <div>
                 <label>Date of Travel</label>
@@ -238,10 +258,13 @@
         </details>
     </div>
 
-    <div class="meta-line">Showing <strong>{{ requests|length }}</strong> of <strong>{{ total_count }}</strong> application(s).</div>
+    <div class="meta-line">
+        <span id="live-meta">Showing <strong>{{ requests|length }}</strong> of <strong>{{ total_count }}</strong> application(s).</span>
+        <span id="last-updated">Auto-sync every 7s</span>
+    </div>
 
     <!-- Desktop Table -->
-    <div class="table-wrap">
+    <div class="table-wrap" id="live-table">
         <table>
             <thead>
                 <tr>
@@ -331,7 +354,7 @@
     </div>
 
     <!-- Mobile Card View -->
-    <div class="mobile-cards">
+    <div class="mobile-cards" id="live-mobile-cards">
         {% if requests %}
             {% for req in requests %}
             <div class="m-card" style="border-left-color: {{ '#f0ad4e' if req['Status']=='Pending' else ('#28a745' if req['Status']=='Approved' else ('#dc3545' if req['Status']=='Rejected' else '#6c757d')) }};">
@@ -406,21 +429,22 @@
     </div>
 
     <script>
+        // --- Reject Modal (event delegation so it keeps working after live updates) ---
         const modal = document.getElementById('reject-modal');
         const rejectForm = document.getElementById('reject-form');
         const rejectDesc = document.getElementById('reject-modal-desc');
         const rejectReason = document.getElementById('reject-reason-input');
 
-        document.querySelectorAll('.open-reject-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const passId = btn.getAttribute('data-pass-id');
-                const studentName = btn.getAttribute('data-student-name');
-                rejectForm.action = `/admin/action/${encodeURIComponent(passId)}/reject`;
-                rejectDesc.textContent = `Pass ${passId} — ${studentName}. Select a preset or write a custom reason:`;
-                rejectReason.value = '';
-                modal.classList.add('open');
-                rejectReason.focus();
-            });
+        document.addEventListener('click', (e) => {
+            const btn = e.target.closest('.open-reject-btn');
+            if (!btn) return;
+            const passId = btn.getAttribute('data-pass-id');
+            const studentName = btn.getAttribute('data-student-name');
+            rejectForm.action = `/admin/action/${encodeURIComponent(passId)}/reject`;
+            rejectDesc.textContent = `Pass ${passId} — ${studentName}. Select a preset or write a custom reason:`;
+            rejectReason.value = '';
+            modal.classList.add('open');
+            rejectReason.focus();
         });
 
         document.querySelectorAll('.preset-btn').forEach(btn => {
@@ -437,6 +461,58 @@
         modal.addEventListener('click', (e) => {
             if (e.target === modal) modal.classList.remove('open');
         });
+
+        // --- Live Dashboard Auto-Sync (every 7 seconds without reloading page) ---
+        const lastUpdatedEl = document.getElementById('last-updated');
+        const filterForm = document.getElementById('filter-form');
+        let isSyncing = false;
+
+        async function syncDashboard() {
+            if (isSyncing || document.hidden) return;
+            if (modal.classList.contains('open')) return;
+            if (filterForm && filterForm.contains(document.activeElement)) return;
+
+            isSyncing = true;
+            try {
+                const resp = await fetch(window.location.href, {
+                    headers: { 'X-Requested-With': 'fetch' },
+                    cache: 'no-store'
+                });
+                if (resp.status === 401) {
+                    window.location.href = '/admin/login';
+                    return;
+                }
+                if (!resp.ok) return;
+
+                const htmlText = await resp.text();
+                const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+
+                ['live-headcount', 'live-tabs', 'live-meta', 'live-table', 'live-mobile-cards'].forEach(id => {
+                    const nextEl = doc.getElementById(id);
+                    const curEl = document.getElementById(id);
+                    if (nextEl && curEl && curEl.innerHTML !== nextEl.innerHTML) {
+                        curEl.innerHTML = nextEl.innerHTML;
+                    }
+                });
+
+                const nowStr = new Date().toLocaleTimeString('en-IN', {
+                    timeZone: 'Asia/Kolkata',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true
+                }).toUpperCase();
+                if (lastUpdatedEl) {
+                    lastUpdatedEl.textContent = `Updated ${nowStr} IST`;
+                }
+            } catch (err) {
+                // Silent retry on next cycle
+            } finally {
+                isSyncing = false;
+            }
+        }
+
+        setInterval(syncDashboard, 7000);
     </script>
 </body>
 </html>
