@@ -10,6 +10,7 @@ import secrets
 import threading
 import traceback
 import time as time_module
+from functools import wraps
 from datetime import datetime, time, timezone, timedelta
 
 import requests
@@ -40,17 +41,49 @@ cloudinary.config(
     api_secret=os.environ.get("CLOUDINARY_API_SECRET", "").strip()
 )
 
+# --- FLASK & SESSION CONFIGURATION ---
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "").strip() or secrets.token_hex(32)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload cap
 
-# --- ADMIN CREDENTIALS (Render Environment Variables) ---
+_session_secret = (
+    os.environ.get("SESSION_SECRET", "").strip()
+    or os.environ.get("SECRET_KEY", "").strip()
+)
+if not _session_secret:
+    print("WARNING: SESSION_SECRET is not set. Using a temporary secret key; sessions will reset on restart.")
+    _session_secret = secrets.token_hex(32)
+
+app.secret_key = _session_secret
+
+IS_PRODUCTION = bool(
+    os.environ.get("RENDER")
+    or os.environ.get("FLASK_ENV", "").lower() == "production"
+    or os.environ.get("ENV", "").lower() == "production"
+)
+
+app.config.update(
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # 25 MB upload cap
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+)
+
+# --- ADMIN CREDENTIALS (Render Environment Variables ONLY) ---
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "").strip()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 
-# --- RESEND EMAIL CONFIGURATION (Render Environment Variables) ---
-RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
-RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "").strip()
+# --- LOGIN RATE LIMITING (5 failed attempts per 15 min per IP) ---
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_ATTEMPTS = {}
+LOGIN_LOCK = threading.Lock()
+
+# --- BREVO EMAIL CONFIGURATION (Render Environment Variables) ---
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
+BREVO_SENDER_EMAIL = (
+    os.environ.get("BREVO_SENDER_EMAIL", "").strip()
+    or os.environ.get("SENDER_EMAIL", "").strip()
+)
 SENDER_NAME = os.environ.get("SENDER_NAME", "PU Temporary Bus Pass").strip()
 REPLY_TO_EMAIL = os.environ.get("REPLY_TO_EMAIL", "parultrans@paruluniversity.ac.in").strip()
 PORTAL_URL = os.environ.get("PORTAL_URL", "").strip()
@@ -89,7 +122,7 @@ PENDING_UTRS = {}
 SUBMIT_LOCK = threading.Lock()
 
 # --- SHORT-TERM GOOGLE SHEETS CACHE ---
-CACHE_TTL_SECONDS = 15
+CACHE_TTL_SECONDS = 5
 SHEET_CACHE = {"headers": [], "records": [], "fetched_at": 0.0}
 CACHE_LOCK = threading.Lock()
 
@@ -143,6 +176,86 @@ try:
 except Exception as e:
     print(f"Google Sheets Connection Error: {e}")
     SHEET = None
+
+
+# --- AUTH, SESSION & RATE-LIMIT HELPERS ---
+def get_client_ip():
+    forwarded = request.headers.get("X-Forwarded-For", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "unknown"
+
+
+def is_login_rate_limited(ip):
+    now_ts = time_module.time()
+    cutoff = now_ts - LOGIN_WINDOW_SECONDS
+    with LOGIN_LOCK:
+        attempts = [ts for ts in LOGIN_ATTEMPTS.get(ip, []) if ts > cutoff]
+        if attempts:
+            LOGIN_ATTEMPTS[ip] = attempts
+        else:
+            LOGIN_ATTEMPTS.pop(ip, None)
+        if len(attempts) >= LOGIN_MAX_ATTEMPTS:
+            retry_after = int(LOGIN_WINDOW_SECONDS - (now_ts - attempts[0]))
+            return True, max(1, retry_after)
+    return False, 0
+
+
+def record_failed_login(ip):
+    now_ts = time_module.time()
+    cutoff = now_ts - LOGIN_WINDOW_SECONDS
+    with LOGIN_LOCK:
+        attempts = [ts for ts in LOGIN_ATTEMPTS.get(ip, []) if ts > cutoff]
+        attempts.append(now_ts)
+        LOGIN_ATTEMPTS[ip] = attempts
+
+
+def clear_failed_logins(ip):
+    with LOGIN_LOCK:
+        LOGIN_ATTEMPTS.pop(ip, None)
+
+
+def is_safe_admin_next_url(target):
+    if not target:
+        return False
+    if "\\" in target or "\n" in target or "\r" in target:
+        return False
+    if not target.startswith("/admin") or target.startswith("//"):
+        return False
+    path_only = target.split("?", 1)[0]
+    if path_only in ("/admin/login", "/admin/logout"):
+        return False
+    return True
+
+
+def is_admin_logged_in():
+    return bool(session.get("admin_authenticated") is True)
+
+
+def get_or_create_csrf_token(key="admin_csrf"):
+    if key not in session:
+        session[key] = secrets.token_hex(16)
+    return session[key]
+
+
+def verify_csrf_token(key="admin_csrf"):
+    expected = session.get(key, "")
+    provided = request.form.get("csrf_token", "")
+    return bool(expected and provided and hmac.compare_digest(expected, provided))
+
+
+def admin_login_required(view_func):
+    @wraps(view_func)
+    def wrapper(*args, **kwargs):
+        if not is_admin_logged_in():
+            if request.headers.get("X-Requested-With") == "fetch":
+                return {"error": "Unauthorized", "login_url": url_for("admin_login")}, 401
+            next_target = request.full_path.rstrip("?") if request.method == "GET" else ""
+            if is_safe_admin_next_url(next_target):
+                return redirect(url_for("admin_login", next=next_target))
+            return redirect(url_for("admin_login"))
+        return view_func(*args, **kwargs)
+    return wrapper
 
 
 # --- GENERAL HELPERS ---
@@ -207,29 +320,6 @@ def generate_view_token(pass_id, enrollment, today_ist):
     msg = f"{pass_id}|{normalize_cell(enrollment).upper()}|{today_ist}".encode("utf-8")
     key = app.secret_key.encode("utf-8")
     return hmac.new(key, msg, hashlib.sha256).hexdigest()[:24]
-
-
-def check_admin_auth():
-    if not ADMIN_USERNAME or not ADMIN_PASSWORD:
-        return False
-    auth = request.authorization
-    if not auth:
-        return False
-    user_ok = hmac.compare_digest(auth.username or "", ADMIN_USERNAME)
-    pass_ok = hmac.compare_digest(auth.password or "", ADMIN_PASSWORD)
-    return user_ok and pass_ok
-
-
-def get_or_create_admin_csrf():
-    if "admin_csrf" not in session:
-        session["admin_csrf"] = secrets.token_hex(16)
-    return session["admin_csrf"]
-
-
-def verify_admin_csrf():
-    expected = session.get("admin_csrf", "")
-    provided = request.form.get("csrf_token", "")
-    return bool(expected and provided and hmac.compare_digest(expected, provided))
 
 
 def csv_safe(val):
@@ -341,42 +431,37 @@ def release_submission_lock(email, enrollment, utr, release_cooldown=True):
                 RECENT_SUBMISSIONS.pop(f"enroll:{enrollment.upper()}", None)
 
 
-# --- RESEND EMAIL HELPERS ---
+# --- BREVO EMAIL HELPERS ---
 def email_provider_configured():
-    return bool(RESEND_API_KEY and RESEND_FROM_EMAIL)
+    return bool(BREVO_API_KEY and BREVO_SENDER_EMAIL)
 
 
-def _format_from_address():
-    if "<" in RESEND_FROM_EMAIL:
-        return RESEND_FROM_EMAIL
-    return f"{SENDER_NAME} <{RESEND_FROM_EMAIL}>"
-
-
-def _send_resend_email_worker(to_email, subject, html_body, text_body):
+def _send_brevo_email_worker(to_email, to_name, subject, html_body, text_body):
     payload = {
-        "from": _format_from_address(),
-        "to": [to_email],
+        "sender": {"name": SENDER_NAME, "email": BREVO_SENDER_EMAIL},
+        "to": [{"email": to_email, "name": to_name or to_email}],
         "subject": subject,
-        "html": html_body,
-        "text": text_body
+        "htmlContent": html_body,
+        "textContent": text_body
     }
     if REPLY_TO_EMAIL:
-        payload["reply_to"] = [REPLY_TO_EMAIL]
+        payload["replyTo"] = {"email": REPLY_TO_EMAIL, "name": SENDER_NAME}
 
     try:
         resp = requests.post(
-            "https://api.resend.com/emails",
+            "https://api.brevo.com/v3/smtp/email",
             headers={
-                "Authorization": f"Bearer {RESEND_API_KEY}",
-                "Content-Type": "application/json"
+                "api-key": BREVO_API_KEY,
+                "content-type": "application/json",
+                "accept": "application/json"
             },
             json=payload,
             timeout=15
         )
         if resp.status_code >= 400:
-            print(f"Resend email error ({resp.status_code}): {resp.text}")
+            print(f"Brevo email error ({resp.status_code}): {resp.text}")
     except Exception as e:
-        print(f"Resend email exception: {e}")
+        print(f"Brevo email exception: {e}")
 
 
 def queue_status_email(record, new_status, reason="", portal_url=""):
@@ -417,23 +502,23 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
             f"both your University Email and Enrollment ID under Check Status.\n"
         )
         html_body = f"""
-        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
-          <div style="background:#002b5b;color:#fff;padding:16px 20px;">
+        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          <div style="background:linear-gradient(135deg,#002b5b,#004e64);color:#fff;padding:18px 22px;border-bottom:4px solid #f5a623;">
             <h2 style="margin:0;font-size:18px;">Temporary Bus Pass Approved</h2>
           </div>
           <div style="padding:20px;color:#333;font-size:14px;line-height:1.5;">
             <p>Hello <strong>{e_name}</strong>,</p>
-            <p>Your temporary bus pass application has been <strong style="color:#28a745;">Approved</strong>.</p>
-            <table style="width:100%;border-collapse:collapse;margin:14px 0;background:#f4f6f9;">
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Pass ID</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_id}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Enrollment ID</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_enroll}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Date of Travel</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_date}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Route</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_route}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Shift</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_shift}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #ddd;"><strong>Visible Window</strong></td><td style="padding:8px;border:1px solid #ddd;">{e_timing} IST</td></tr>
+            <p>Your temporary bus pass application has been <strong style="color:#16a34a;">Approved</strong>.</p>
+            <table style="width:100%;border-collapse:collapse;margin:14px 0;background:#f8fafc;font-size:13px;">
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Pass ID</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_id}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Enrollment ID</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_enroll}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Date of Travel</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_date}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Route</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_route}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Shift</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_shift}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Visible Window</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_timing} IST</td></tr>
             </table>
             <p>Open the portal during your allotted shift timing and enter <strong>both your University Email and Enrollment ID</strong> under <em>Check Status</em>.</p>
-            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:4px;">Open Bus Pass Portal</a></p>' if link else ''}
+            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Open Bus Pass Portal</a></p>' if link else ''}
           </div>
         </div>
         """
@@ -449,28 +534,28 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
             f"Please review the reason above and submit a corrected application at {link} if needed.\n"
         )
         html_body = f"""
-        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #ddd;border-radius:8px;overflow:hidden;">
-          <div style="background:#b02a37;color:#fff;padding:16px 20px;">
+        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          <div style="background:linear-gradient(135deg,#8b1e28,#b02a37);color:#fff;padding:18px 22px;border-bottom:4px solid #f5a623;">
             <h2 style="margin:0;font-size:18px;">Temporary Bus Pass Rejected</h2>
           </div>
           <div style="padding:20px;color:#333;font-size:14px;line-height:1.5;">
             <p>Hello <strong>{e_name}</strong>,</p>
             <p>Your temporary bus pass application (<strong>{e_id}</strong>) could not be approved.</p>
-            <div style="background:#f8d7da;border-left:4px solid #d9534f;padding:12px;margin:14px 0;color:#721c24;">
+            <div style="background:#fef2f2;border-left:4px solid #dc2626;padding:12px;margin:14px 0;color:#991b1b;">
               <strong>Reason:</strong> {e_reason}
             </div>
             <p><strong>Enrollment ID:</strong> {e_enroll}<br>
                <strong>Date of Travel:</strong> {e_date}<br>
                <strong>Route:</strong> {e_route}</p>
             <p>If applicable, please fix the issue and submit a fresh application on the portal.</p>
-            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:4px;">Go to Bus Pass Portal</a></p>' if link else ''}
+            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Go to Bus Pass Portal</a></p>' if link else ''}
           </div>
         </div>
         """
 
     thread = threading.Thread(
-        target=_send_resend_email_worker,
-        args=(to_email, subject, html_body, text_body),
+        target=_send_brevo_email_worker,
+        args=(to_email, name, subject, html_body, text_body),
         daemon=True
     )
     thread.start()
@@ -537,7 +622,6 @@ def generate_pass_image(record):
 
     text_color = (0, 43, 91)
 
-    # 1. Paste Passenger Photo at exact coordinates & size (rounded to int pixels for Pillow)
     photo_x = round(PHOTO_X)
     photo_y = round(PHOTO_Y)
     photo_w = round(PHOTO_WIDTH)
@@ -559,7 +643,6 @@ def generate_pass_image(record):
         except Exception as e:
             print(f"Error fetching/pasting passenger photo: {e}")
 
-    # 2. Draw all 9 text fields at exact coordinates (integer-rounded for Pillow compatibility)
     fields = [
         (FIELD_Y["Name"], record.get("Name", "")),
         (FIELD_Y["Enrollment/MIS"], record.get("Enrollment ID", "")),
@@ -680,7 +763,7 @@ def file_too_large(e):
     return redirect(url_for("index"))
 
 
-# --- ROUTES ---
+# --- PUBLIC ROUTES ---
 @app.route("/health")
 def health():
     return "OK", 200
@@ -964,11 +1047,73 @@ def view_pass(pass_id):
     return response
 
 
-@app.route("/admin")
-def admin_dashboard():
-    if not check_admin_auth():
-        return Response("Access Denied", 401, {"WWW-Authenticate": 'Basic realm="Login Required"'})
+# --- ADMIN AUTH ROUTES ---
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    next_url = (request.args.get("next") or request.form.get("next") or "").strip()
+    if not is_safe_admin_next_url(next_url):
+        next_url = url_for("admin_dashboard")
 
+    if is_admin_logged_in():
+        return redirect(next_url)
+
+    error = ""
+    if request.method == "POST":
+        if not verify_csrf_token("login_csrf"):
+            error = "Session expired. Please refresh the page and try again."
+        elif not ADMIN_USERNAME or not ADMIN_PASSWORD:
+            error = "Admin login is not configured on the server."
+        else:
+            ip = get_client_ip()
+            limited, retry_secs = is_login_rate_limited(ip)
+            if limited:
+                mins = (retry_secs + 59) // 60
+                error = f"Too many failed attempts. Please try again in {mins} minute(s)."
+            else:
+                submitted_user = request.form.get("username", "").strip()
+                submitted_pass = request.form.get("password", "")
+
+                user_ok = hmac.compare_digest(submitted_user.encode("utf-8"), ADMIN_USERNAME.encode("utf-8"))
+                pass_ok = hmac.compare_digest(submitted_pass.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
+
+                if user_ok and pass_ok:
+                    clear_failed_logins(ip)
+                    session.clear()
+                    session.permanent = True
+                    session["admin_authenticated"] = True
+                    session["admin_csrf"] = secrets.token_hex(16)
+                    return redirect(next_url)
+                else:
+                    record_failed_login(ip)
+                    error = "Invalid username or password"
+
+    csrf_token = get_or_create_csrf_token("login_csrf")
+    response = make_response(
+        render_template(
+            "admin_login.html",
+            error=error,
+            next_url=next_url,
+            csrf_token=csrf_token
+        )
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
+
+
+@app.route("/admin/logout", methods=["POST"])
+def admin_logout():
+    if is_admin_logged_in() and not verify_csrf_token("admin_csrf"):
+        return "Invalid session token. Please refresh and try again.", 403
+    session.clear()
+    response = make_response(redirect(url_for("admin_login")))
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
+
+
+# --- PROTECTED ADMIN ROUTES ---
+@app.route("/admin")
+@admin_login_required
+def admin_dashboard():
     if not SHEET:
         return "Database connection error.", 500
 
@@ -994,9 +1139,9 @@ def admin_dashboard():
     filtered_records = apply_admin_filters(all_records, status_f, date_f, shift_f, city_f, search_q)
     headcount_date = date_f if DATE_REGEX.fullmatch(date_f) else today_ist
     headcount = compute_headcount(all_records, headcount_date)
-    csrf_token = get_or_create_admin_csrf()
+    csrf_token = get_or_create_csrf_token("admin_csrf")
 
-    return render_template(
+    response = make_response(render_template(
         "admin.html",
         requests=filtered_records,
         total_count=len(all_records),
@@ -1012,14 +1157,15 @@ def admin_dashboard():
         csrf_token=csrf_token,
         today_ist=today_ist,
         email_ready=email_provider_configured()
-    )
+    ))
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 
 @app.route("/admin/action/<pass_id>/<action>", methods=["POST"])
+@admin_login_required
 def admin_action(pass_id, action):
-    if not check_admin_auth():
-        return Response("Access Denied", 401, {"WWW-Authenticate": 'Basic realm="Login Required"'})
-    if not verify_admin_csrf():
+    if not verify_csrf_token("admin_csrf"):
         return "Invalid or expired session token. Please refresh /admin and try again.", 403
     if not SHEET:
         return "Database error.", 500
@@ -1068,9 +1214,9 @@ def admin_action(pass_id, action):
 
     msg = f"Pass {pass_id} marked as {new_status}."
     if email_sent:
-        msg += f" {new_status} email queued via Resend to {record.get('University Email')}."
+        msg += f" {new_status} email queued via Brevo to {record.get('University Email')}."
     else:
-        msg += " (Email skipped: set RESEND_API_KEY and RESEND_FROM_EMAIL in Render Env Vars.)"
+        msg += " (Email skipped: set BREVO_API_KEY and BREVO_SENDER_EMAIL in Render Env Vars.)"
     if missing_reason_col:
         msg += " Note: Add a 'Rejection Reason' column to Row 1 of your Google Sheet to save reasons."
     flash(msg, "success")
@@ -1082,9 +1228,8 @@ def admin_action(pass_id, action):
 
 
 @app.route("/admin/export_csv")
+@admin_login_required
 def admin_export_csv():
-    if not check_admin_auth():
-        return Response("Access Denied", 401, {"WWW-Authenticate": 'Basic realm="Login Required"'})
     if not SHEET:
         return "Database error.", 500
 
@@ -1137,10 +1282,9 @@ def admin_export_csv():
 
 
 @app.route("/admin/cleanup_media", methods=["POST"])
+@admin_login_required
 def admin_cleanup_media():
-    if not check_admin_auth():
-        return Response("Access Denied", 401, {"WWW-Authenticate": 'Basic realm="Login Required"'})
-    if not verify_admin_csrf():
+    if not verify_csrf_token("admin_csrf"):
         return "Invalid or expired session token. Please refresh /admin and try again.", 403
     if not SHEET:
         return "Database error.", 500
@@ -1206,9 +1350,8 @@ def admin_cleanup_media():
 
 
 @app.route("/admin/download/<pass_id>")
+@admin_login_required
 def admin_download_pass(pass_id):
-    if not check_admin_auth():
-        return Response("Access Denied", 401, {"WWW-Authenticate": 'Basic realm="Login Required"'})
     if not SHEET:
         return "Database error.", 500
 
