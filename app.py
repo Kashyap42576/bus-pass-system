@@ -10,13 +10,14 @@ import secrets
 import threading
 import traceback
 import time as time_module
+from collections import Counter
 from functools import wraps
 from datetime import datetime, time, timezone, timedelta
 
 import requests
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    send_file, flash, Response, make_response, session
+    send_file, flash, Response, make_response, session, jsonify
 )
 import gspread
 from gspread.utils import rowcol_to_a1
@@ -78,12 +79,13 @@ LOGIN_WINDOW_SECONDS = 15 * 60
 LOGIN_ATTEMPTS = {}
 LOGIN_LOCK = threading.Lock()
 
-# --- BREVO EMAIL CONFIGURATION (Render Environment Variables) ---
+# --- BREVO EMAIL & WEBHOOK CONFIGURATION ---
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
 BREVO_SENDER_EMAIL = (
     os.environ.get("BREVO_SENDER_EMAIL", "").strip()
     or os.environ.get("SENDER_EMAIL", "").strip()
 )
+BREVO_WEBHOOK_SECRET = os.environ.get("BREVO_WEBHOOK_SECRET", "").strip()
 SENDER_NAME = os.environ.get("SENDER_NAME", "PU Temporary Bus Pass").strip()
 REPLY_TO_EMAIL = os.environ.get("REPLY_TO_EMAIL", "parultrans@paruluniversity.ac.in").strip()
 PORTAL_URL = os.environ.get("PORTAL_URL", "").strip()
@@ -123,13 +125,16 @@ SUBMIT_LOCK = threading.Lock()
 
 # --- SHORT-TERM GOOGLE SHEETS CACHE ---
 CACHE_TTL_SECONDS = 5
+BLOCKED_CACHE_TTL = 30
 SHEET_CACHE = {"headers": [], "records": [], "fetched_at": 0.0}
+BLOCKED_CACHE = {"enrollments": set(), "phones": set(), "fetched_at": 0.0}
 CACHE_LOCK = threading.Lock()
 
 # --- VALIDATION PATTERNS & OPTIONS ---
 ENROLLMENT_REGEX = re.compile(r"^(?:\d{13}|26(?:UG|PG)\d{6})$")
 UTR_REGEX = re.compile(r"^[A-Z0-9][A-Z0-9\-_]{5,39}$")
 DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 CITY_LIST = ["Nadiad", "Anand", "Bharuch", "Karjan", "Dabhoi", "Halol", "Godhra"]
 ALLOWED_CITIES = set(CITY_LIST)
@@ -172,9 +177,11 @@ SCOPE = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/au
 try:
     CREDS = ServiceAccountCredentials.from_json_keyfile_name(CREDENTIALS_PATH, SCOPE)
     CLIENT = gspread.authorize(CREDS)
-    SHEET = CLIENT.open("Temporary_Bus_Pass_DB").sheet1
+    SPREADSHEET = CLIENT.open("Temporary_Bus_Pass_DB")
+    SHEET = SPREADSHEET.sheet1
 except Exception as e:
     print(f"Google Sheets Connection Error: {e}")
+    SPREADSHEET = None
     SHEET = None
 
 
@@ -272,6 +279,10 @@ def normalize_cell(val):
     return s
 
 
+def digits_only(val):
+    return re.sub(r"\D", "", str(val or ""))
+
+
 def get_travel_date(record):
     return normalize_cell(
         record.get("Date of Travel") or record.get("From Date") or record.get("To Date") or ""
@@ -329,7 +340,15 @@ def csv_safe(val):
     return s
 
 
-# --- SHEET CACHE HELPERS ---
+def check_pdf_magic_bytes(file_storage):
+    """Verifies the uploaded file actually starts with the %PDF signature."""
+    pos = file_storage.tell()
+    header = file_storage.read(4)
+    file_storage.seek(pos)
+    return header == b"%PDF"
+
+
+# --- SHEET CACHE & BLOCKLIST HELPERS ---
 def invalidate_sheet_cache():
     with CACHE_LOCK:
         SHEET_CACHE["fetched_at"] = 0.0
@@ -377,6 +396,45 @@ def get_record_by_id(pass_id):
         if r.get("ID") == pid:
             return headers, r
     return headers, None
+
+
+def get_blocked_entries():
+    """Reads optional 'Blocked' worksheet (Enrollment ID, Contact Number, Reason)."""
+    if not SPREADSHEET:
+        return set(), set()
+
+    now_ts = time_module.time()
+    with CACHE_LOCK:
+        if now_ts - BLOCKED_CACHE["fetched_at"] < BLOCKED_CACHE_TTL:
+            return set(BLOCKED_CACHE["enrollments"]), set(BLOCKED_CACHE["phones"])
+
+    enrollments = set()
+    phones = set()
+    try:
+        ws = SPREADSHEET.worksheet("Blocked")
+        rows = ws.get_all_values()
+        if len(rows) > 1:
+            hdr = [str(h).strip().lower() for h in rows[0]]
+            e_idx = next((i for i, h in enumerate(hdr) if "enroll" in h or "mis" in h), 0)
+            p_idx = next((i for i, h in enumerate(hdr) if "contact" in h or "phone" in h or "mobile" in h), 1)
+            for row in rows[1:]:
+                if e_idx < len(row) and row[e_idx].strip():
+                    enrollments.add(normalize_cell(row[e_idx]).upper())
+                if p_idx < len(row) and row[p_idx].strip():
+                    d = digits_only(row[p_idx])
+                    if d:
+                        phones.add(d[-10:] if len(d) >= 10 else d)
+    except gspread.WorksheetNotFound:
+        pass
+    except Exception as e:
+        print(f"Blocked sheet read warning: {e}")
+
+    with CACHE_LOCK:
+        BLOCKED_CACHE["enrollments"] = enrollments
+        BLOCKED_CACHE["phones"] = phones
+        BLOCKED_CACHE["fetched_at"] = now_ts
+
+    return set(enrollments), set(phones)
 
 
 # --- COOLDOWN & UTR UNIQUENESS HELPERS ---
@@ -431,18 +489,76 @@ def release_submission_lock(email, enrollment, utr, release_cooldown=True):
                 RECENT_SUBMISSIONS.pop(f"enroll:{enrollment.upper()}", None)
 
 
+def _utr_near_match(a, b):
+    """Returns True if two UTRs differ by only 1 character (possible typo/reuse)."""
+    if a == b or abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 8:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) == 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    i = j = diffs = 0
+    while i < len(short) and j < len(long_):
+        if short[i] == long_[j]:
+            i += 1
+            j += 1
+        else:
+            diffs += 1
+            j += 1
+            if diffs > 1:
+                return False
+    return True
+
+
+def annotate_utr_flags(records):
+    """Flags duplicate, previously-rejected, or near-duplicate UTRs for admin review."""
+    utr_counts = Counter()
+    rejected_utrs = set()
+    unique_utrs = set()
+
+    for r in records:
+        u = normalize_cell(r.get("UTR Number")).upper()
+        if not u:
+            continue
+        utr_counts[u] += 1
+        unique_utrs.add(u)
+        if r.get("_raw_status") == "Rejected" or r.get("Status") == "Rejected":
+            rejected_utrs.add(u)
+
+    near_matches = set()
+    if len(unique_utrs) <= 400:
+        u_list = list(unique_utrs)
+        for i in range(len(u_list)):
+            for j in range(i + 1, len(u_list)):
+                if _utr_near_match(u_list[i], u_list[j]):
+                    near_matches.add(u_list[i])
+                    near_matches.add(u_list[j])
+
+    for r in records:
+        u = normalize_cell(r.get("UTR Number")).upper()
+        flags = []
+        if u:
+            if utr_counts[u] > 1:
+                flags.append(f"Repeated UTR ({utr_counts[u]}×)")
+            if u in rejected_utrs and r.get("Status") != "Rejected":
+                flags.append("Prev. Rejected UTR")
+            elif u in near_matches:
+                flags.append("Similar UTR Found")
+        r["utr_flag"] = " • ".join(flags)
+
+
 # --- BREVO EMAIL HELPERS ---
 def email_provider_configured():
     return bool(BREVO_API_KEY and BREVO_SENDER_EMAIL)
 
 
-def _send_brevo_email_worker(to_email, to_name, subject, html_body, text_body):
+def _send_brevo_email_worker(to_email, to_name, subject, html_body, text_body, tags=None):
     payload = {
         "sender": {"name": SENDER_NAME, "email": BREVO_SENDER_EMAIL},
         "to": [{"email": to_email, "name": to_name or to_email}],
         "subject": subject,
         "htmlContent": html_body,
-        "textContent": text_body
+        "textContent": text_body,
+        "tags": tags or ["bus-pass"]
     }
     if REPLY_TO_EMAIL:
         payload["replyTo"] = {"email": REPLY_TO_EMAIL, "name": SENDER_NAME}
@@ -462,6 +578,65 @@ def _send_brevo_email_worker(to_email, to_name, subject, html_body, text_body):
             print(f"Brevo email error ({resp.status_code}): {resp.text}")
     except Exception as e:
         print(f"Brevo email exception: {e}")
+
+
+def queue_received_email(record, portal_url=""):
+    to_email = normalize_cell(record.get("University Email"))
+    if not to_email or not email_provider_configured():
+        return False
+
+    name = normalize_cell(record.get("Name")) or "Student"
+    enrollment = normalize_cell(record.get("Enrollment ID"))
+    pass_id = normalize_cell(record.get("ID"))
+    travel_date = get_travel_date(record)
+    route = f"{record.get('From Destination', '')} → {record.get('To Destination', '')}"
+    shift = normalize_cell(record.get("Shift"))
+    link = (portal_url or PORTAL_URL or "").rstrip("/")
+
+    e_name, e_enroll, e_id = html.escape(name), html.escape(enrollment), html.escape(pass_id)
+    e_date, e_route, e_shift = html.escape(travel_date), html.escape(route), html.escape(shift)
+    e_link = html.escape(link)
+
+    subject = f"Application Received — {pass_id} ({travel_date})"
+    text_body = (
+        f"Hello {name},\n\n"
+        f"We received your Temporary Bus Pass application.\n\n"
+        f"Pass ID: {pass_id}\n"
+        f"Enrollment ID: {enrollment}\n"
+        f"Date of Travel: {travel_date}\n"
+        f"Route: {route}\n"
+        f"Shift: {shift}\n\n"
+        f"Status: Pending Review. You will receive another email once it is approved or rejected.\n"
+        f"Check status anytime at {link}\n"
+    )
+    html_body = f"""
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+      <div style="background:linear-gradient(135deg,#002b5b,#004e64);color:#fff;padding:18px 22px;border-bottom:4px solid #f5a623;">
+        <h2 style="margin:0;font-size:18px;">Application Received</h2>
+      </div>
+      <div style="padding:20px;color:#333;font-size:14px;line-height:1.5;">
+        <p>Hello <strong>{e_name}</strong>,</p>
+        <p>Your temporary bus pass request has been received and is <strong>Pending Review</strong>.</p>
+        <table style="width:100%;border-collapse:collapse;margin:14px 0;background:#f8fafc;font-size:13px;">
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Pass ID</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_id}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Enrollment ID</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_enroll}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Date of Travel</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_date}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Route</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_route}</td></tr>
+          <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Shift</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_shift}</td></tr>
+        </table>
+        <p>We will notify you by email as soon as the transport team reviews your application.</p>
+        {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Check Application Status</a></p>' if link else ''}
+      </div>
+    </div>
+    """
+
+    thread = threading.Thread(
+        target=_send_brevo_email_worker,
+        args=(to_email, name, subject, html_body, text_body, ["bus-pass", "received", f"pass:{pass_id}"]),
+        daemon=True
+    )
+    thread.start()
+    return True
 
 
 def queue_status_email(record, new_status, reason="", portal_url=""):
@@ -490,6 +665,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
 
     if new_status == "Approved":
         subject = f"Temporary Bus Pass Approved — {pass_id} ({travel_date})"
+        tag_type = "approved"
         text_body = (
             f"Hello {name},\n\n"
             f"Your Temporary Bus Pass application ({pass_id}) has been APPROVED.\n\n"
@@ -524,6 +700,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
         """
     else:
         subject = f"Temporary Bus Pass Rejected — {pass_id} ({travel_date})"
+        tag_type = "rejected"
         text_body = (
             f"Hello {name},\n\n"
             f"Your Temporary Bus Pass application ({pass_id}) has been REJECTED.\n\n"
@@ -555,11 +732,22 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
 
     thread = threading.Thread(
         target=_send_brevo_email_worker,
-        args=(to_email, name, subject, html_body, text_body),
+        args=(to_email, name, subject, html_body, text_body, ["bus-pass", tag_type, f"pass:{pass_id}"]),
         daemon=True
     )
     thread.start()
     return True
+
+
+def email_badge_class(status_str):
+    s = (status_str or "").lower()
+    if "delivered" in s:
+        return "em-ok"
+    if any(k in s for k in ("bounce", "block", "invalid", "error", "spam", "reject")):
+        return "em-bad"
+    if any(k in s for k in ("queued", "sent", "deferred")):
+        return "em-wait"
+    return "em-none"
 
 
 # --- CLOUDINARY CLEANUP HELPERS ---
@@ -678,7 +866,11 @@ def enrich_records(records, today_ist):
         item["_raw_status"] = raw_status
         item["display_travel_date"] = get_travel_date(item)
         item["Status"] = get_effective_status(item, today_ist)
+        em_status = normalize_cell(item.get("Email Status")) or "Not Sent"
+        item["email_status"] = em_status
+        item["email_badge_class"] = email_badge_class(em_status)
         enriched.append(item)
+    annotate_utr_flags(enriched)
     enriched.reverse()
     return enriched
 
@@ -703,7 +895,8 @@ def apply_admin_filters(records, status_f, date_f, shift_f, city_f, search_q):
                 r.get("Enrollment ID", ""),
                 r.get("University Email", ""),
                 r.get("UTR Number", ""),
-                r.get("Contact Number", "")
+                r.get("Contact Number", ""),
+                r.get("email_status", "")
             ]).lower()
             if q not in haystack:
                 continue
@@ -849,6 +1042,18 @@ def submit_form():
         flash("Invalid Enrollment ID. Enter a 13-digit number, or 26UG/26PG followed by 6 digits.", "error")
         return redirect(url_for("index"))
 
+    if not EMAIL_REGEX.fullmatch(email):
+        flash("Please enter a valid University Email address.", "error")
+        return redirect(url_for("index"))
+
+    # --- Blocklist Check (before any uploads) ---
+    blocked_enrollments, blocked_phones = get_blocked_entries()
+    contact_digits = digits_only(contact)
+    contact_last10 = contact_digits[-10:] if len(contact_digits) >= 10 else contact_digits
+    if enrollment in blocked_enrollments or (contact_last10 and contact_last10 in blocked_phones):
+        flash("This Enrollment ID or contact number is restricted. Please contact the transport office.", "error")
+        return redirect(url_for("index"))
+
     if not DATE_REGEX.fullmatch(travel_date) or travel_date < today_ist:
         flash("Please choose today or a future date for Date of Travel.", "error")
         return redirect(url_for("index"))
@@ -899,8 +1104,8 @@ def submit_form():
         if not gate_pass_file or not gate_pass_file.filename:
             flash("Gate Pass PDF is mandatory for Hostelites.", "error")
             return redirect(url_for("index"))
-        if not gate_pass_file.filename.lower().endswith(".pdf"):
-            flash("Gate Pass must be a PDF file.", "error")
+        if not gate_pass_file.filename.lower().endswith(".pdf") or not check_pdf_magic_bytes(gate_pass_file):
+            flash("Invalid Gate Pass file. Please upload a real PDF document.", "error")
             return redirect(url_for("index"))
 
     photo_file = request.files.get("passenger_photo")
@@ -959,37 +1164,40 @@ def submit_form():
         flash(f"Passenger Photo Upload Failed: {str(e)}", "error")
         return redirect(url_for("index"))
 
-    try:
-        form_data_map = {
-            "ID": pass_id,
-            "Name": name,
-            "Enrollment ID": enrollment,
-            "Contact Number": contact,
-            "University Email": email,
-            "Date": date,
-            "Institute": institute,
-            "Department": department,
-            "Date of Travel": travel_date,
-            "From Date": travel_date,
-            "From Destination": from_dest,
-            "To Destination": to_dest,
-            "Shift": shift,
-            "Number of travels": travels,
-            "Residence Type": residence_type,
-            "Gate Pass URL": gate_pass_url,
-            "Passenger Photo URL": photo_url,
-            "Screenshot URL": screenshot_url,
-            "UTR Number": utr_number,
-            "Rejection Reason": "",
-            "Status": "Pending"
-        }
+    email_status_initial = "Queued" if email_provider_configured() else "Not Sent"
 
+    form_data_map = {
+        "ID": pass_id,
+        "Name": name,
+        "Enrollment ID": enrollment,
+        "Contact Number": contact,
+        "University Email": email,
+        "Date": date,
+        "Institute": institute,
+        "Department": department,
+        "Date of Travel": travel_date,
+        "From Date": travel_date,
+        "From Destination": from_dest,
+        "To Destination": to_dest,
+        "Shift": shift,
+        "Number of travels": travels,
+        "Residence Type": residence_type,
+        "Gate Pass URL": gate_pass_url,
+        "Passenger Photo URL": photo_url,
+        "Screenshot URL": screenshot_url,
+        "UTR Number": utr_number,
+        "Rejection Reason": "",
+        "Email Status": email_status_initial,
+        "Status": "Pending"
+    }
+
+    try:
         row_data = [form_data_map.get(str(header).strip(), "") for header in headers]
         if not headers or len(headers) < 5:
             row_data = [
                 pass_id, name, enrollment, contact, email, date, institute, department,
                 travel_date, from_dest, to_dest, shift, travels, residence_type,
-                gate_pass_url, photo_url, screenshot_url, utr_number, "", "Pending"
+                gate_pass_url, photo_url, screenshot_url, utr_number, "", email_status_initial, "Pending"
             ]
 
         SHEET.append_row(row_data, value_input_option="RAW")
@@ -999,6 +1207,9 @@ def submit_form():
         release_submission_lock(email, enrollment, utr_number, release_cooldown=True)
         flash(f"Failed to save application: {str(e)}", "error")
         return redirect(url_for("index"))
+
+    portal_link = PORTAL_URL or request.url_root.rstrip("/")
+    queue_received_email(form_data_map, portal_url=portal_link)
 
     flash(f"Application submitted! Your Pass ID is {pass_id}. Check status using your Email and Enrollment ID.", "success")
     return redirect(url_for("index"))
@@ -1045,6 +1256,68 @@ def view_pass(pass_id):
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     return response
+
+
+# --- BREVO TRANSACTIONAL WEBHOOK ---
+@app.route("/webhooks/brevo", methods=["POST"])
+def brevo_webhook():
+    if BREVO_WEBHOOK_SECRET:
+        provided = (request.args.get("token") or request.headers.get("X-Webhook-Token") or "").strip()
+        if not provided or not hmac.compare_digest(provided, BREVO_WEBHOOK_SECRET):
+            return jsonify({"error": "Unauthorized"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    events = payload if isinstance(payload, list) else [payload]
+
+    if not SHEET:
+        return jsonify({"ok": False, "error": "Database unavailable"}), 500
+
+    event_map = {
+        "delivered": "Delivered",
+        "request": "Sent",
+        "deferred": "Deferred",
+        "soft_bounce": "Soft Bounce",
+        "hard_bounce": "Hard Bounce",
+        "blocked": "Blocked",
+        "invalid_email": "Invalid Email",
+        "spam": "Spam",
+        "error": "Error"
+    }
+
+    updates = []
+    try:
+        headers, records = get_sheet_data(force_refresh=True)
+        if "Email Status" not in headers:
+            return jsonify({"ok": True, "skipped": "Add 'Email Status' column to sheet"}), 200
+
+        status_col = headers.index("Email Status") + 1
+        by_id = {r.get("ID"): r for r in records if r.get("ID")}
+
+        for ev in events:
+            raw_event = str(ev.get("event", "")).strip().lower()
+            label = event_map.get(raw_event)
+            if not label:
+                continue
+
+            tags = ev.get("tags") or []
+            if isinstance(tags, str):
+                tags = [tags]
+            pass_id = next((t.split(":", 1)[1].strip() for t in tags if str(t).startswith("pass:")), None)
+            if not pass_id or pass_id not in by_id:
+                continue
+
+            row_num = by_id[pass_id].get("_row_num")
+            if row_num:
+                updates.append({"range": rowcol_to_a1(row_num, status_col), "values": [[label]]})
+
+        if updates:
+            SHEET.batch_update(updates, value_input_option="RAW")
+            invalidate_sheet_cache()
+    except Exception as e:
+        print(f"Brevo webhook error: {e}")
+        return jsonify({"ok": False}), 500
+
+    return jsonify({"ok": True, "updated": len(updates)}), 200
 
 
 # --- ADMIN AUTH ROUTES ---
@@ -1202,6 +1475,10 @@ def admin_action(pass_id, action):
     elif action == "reject":
         missing_reason_col = True
 
+    if "Email Status" in headers and email_provider_configured():
+        em_col = headers.index("Email Status") + 1
+        updates.append({"range": rowcol_to_a1(row_num, em_col), "values": [["Queued"]]})
+
     try:
         SHEET.batch_update(updates, value_input_option="RAW")
         invalidate_sheet_cache()
@@ -1220,6 +1497,67 @@ def admin_action(pass_id, action):
     if missing_reason_col:
         msg += " Note: Add a 'Rejection Reason' column to Row 1 of your Google Sheet to save reasons."
     flash(msg, "success")
+
+    return_url = request.form.get("return_url", "")
+    if return_url.startswith("/admin") and not return_url.startswith("//"):
+        return redirect(return_url)
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/edit_resend/<pass_id>", methods=["POST"])
+@admin_login_required
+def admin_edit_resend(pass_id):
+    if not verify_csrf_token("admin_csrf"):
+        return "Invalid or expired session token. Please refresh /admin and try again.", 403
+    if not SHEET:
+        return "Database error.", 500
+
+    new_email = request.form.get("new_email", "").strip()
+    if not EMAIL_REGEX.fullmatch(new_email):
+        flash("Please enter a valid email address.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    headers, record = get_record_by_id(pass_id)
+    if not record:
+        flash(f"Pass {pass_id} not found.", "error")
+        return redirect(url_for("admin_dashboard"))
+
+    row_num = record.get("_row_num")
+    updates = []
+    if "University Email" in headers and row_num:
+        col = headers.index("University Email") + 1
+        updates.append({"range": rowcol_to_a1(row_num, col), "values": [[new_email]]})
+    if "Email Status" in headers and row_num and email_provider_configured():
+        col = headers.index("Email Status") + 1
+        updates.append({"range": rowcol_to_a1(row_num, col), "values": [["Queued"]]})
+
+    if updates:
+        try:
+            SHEET.batch_update(updates, value_input_option="RAW")
+            invalidate_sheet_cache()
+        except Exception as e:
+            flash(f"Failed to update email: {e}", "error")
+            return redirect(url_for("admin_dashboard"))
+
+    record["University Email"] = new_email
+    portal_link = PORTAL_URL or request.url_root.rstrip("/")
+    raw_status = normalize_cell(record.get("Status")) or "Pending"
+    if raw_status == "Approved":
+        sent = queue_status_email(record, "Approved", portal_url=portal_link)
+    elif raw_status == "Rejected":
+        sent = queue_status_email(
+            record,
+            "Rejected",
+            reason=normalize_cell(record.get("Rejection Reason")) or "Application details could not be verified.",
+            portal_url=portal_link
+        )
+    else:
+        sent = queue_received_email(record, portal_url=portal_link)
+
+    if sent:
+        flash(f"Updated email for {pass_id} to {new_email} and re-queued the {raw_status} email.", "success")
+    else:
+        flash(f"Updated email to {new_email}, but Brevo is not configured.", "error")
 
     return_url = request.form.get("return_url", "")
     if return_url.startswith("/admin") and not return_url.startswith("//"):
@@ -1250,7 +1588,7 @@ def admin_export_csv():
         "ID", "Name", "Enrollment ID", "Contact Number", "University Email",
         "App Date", "Institute", "Department", "Date of Travel",
         "From Destination", "To Destination", "Shift", "Number of travels",
-        "Residence Type", "UTR Number", "Status", "Rejection Reason"
+        "Residence Type", "UTR Number", "Email Status", "Status", "Rejection Reason"
     ])
     for r in filtered:
         writer.writerow([
@@ -1269,6 +1607,7 @@ def admin_export_csv():
             csv_safe(r.get("Number of travels", "1")),
             csv_safe(r.get("Residence Type")),
             csv_safe(r.get("UTR Number")),
+            csv_safe(r.get("email_status")),
             csv_safe(r.get("Status")),
             csv_safe(r.get("Rejection Reason"))
         ])
