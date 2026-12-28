@@ -8,6 +8,7 @@ import io
 import hashlib
 import secrets
 import threading
+import traceback
 import time as time_module
 from datetime import datetime, time, timezone, timedelta
 
@@ -22,6 +23,12 @@ from oauth2client.service_account import ServiceAccountCredentials
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import cloudinary
 import cloudinary.uploader
+
+# --- BASE DIRECTORY & FILE PATHS ---
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PASS_TEMPLATE_PATH = os.path.join(BASE_DIR, "temporary-bus-pass-final.jpg")
+FONT_PATH = os.path.join(BASE_DIR, "Roboto-Bold.ttf")
+CREDENTIALS_PATH = os.path.join(BASE_DIR, "credentials.json")
 
 # --- CLOUDINARY CONFIGURATION ---
 # Move these to Render Environment Variables and rotate them if your repo is public.
@@ -45,9 +52,6 @@ RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "").strip()
 SENDER_NAME = os.environ.get("SENDER_NAME", "PU Temporary Bus Pass").strip()
 PORTAL_URL = os.environ.get("PORTAL_URL", "").strip()
 
-# --- PASS TEMPLATE ---
-PASS_TEMPLATE_PATH = "temporary-bus-pass-final.jpg"
-
 # --- EXACT PASS COORDINATES & SIZES ---
 TEXT_X = 176
 TEXT_SIZE = 23
@@ -68,6 +72,8 @@ PHOTO_X = 894.2
 PHOTO_Y = 371.4
 PHOTO_WIDTH = 279.8
 PHOTO_HEIGHT = 348.8
+
+RESAMPLE_LANCZOS = getattr(Image, "Resampling", Image).LANCZOS
 
 # --- IST TIMEZONE (UTC+5:30) ---
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -128,7 +134,7 @@ SHIFT_WINDOWS = {
 # --- GOOGLE SHEETS CONFIGURATION ---
 SCOPE = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
 try:
-    CREDS = ServiceAccountCredentials.from_json_keyfile_name("credentials.json", SCOPE)
+    CREDS = ServiceAccountCredentials.from_json_keyfile_name(CREDENTIALS_PATH, SCOPE)
     CLIENT = gspread.authorize(CREDS)
     SHEET = CLIENT.open("Temporary_Bus_Pass_DB").sheet1
 except Exception as e:
@@ -481,7 +487,7 @@ def compress_image(upload_file, max_size=(1024, 1024), quality=70):
     try:
         img = Image.open(upload_file)
         img = img.convert("RGB")
-        img.thumbnail(max_size, Image.Resampling.LANCZOS)
+        img.thumbnail(max_size, RESAMPLE_LANCZOS)
         img_byte_arr = io.BytesIO()
         img.save(img_byte_arr, format="JPEG", quality=quality)
         img_byte_arr.seek(0)
@@ -494,12 +500,18 @@ def compress_image(upload_file, max_size=(1024, 1024), quality=70):
 
 def generate_pass_image(record):
     """Renders details onto temporary-bus-pass-final.jpg using exact specified coordinates."""
+    if not os.path.exists(PASS_TEMPLATE_PATH):
+        available = sorted(os.listdir(BASE_DIR))
+        raise FileNotFoundError(
+            f"Pass template missing at '{PASS_TEMPLATE_PATH}'. Files in app folder: {available}"
+        )
+
     img = Image.open(PASS_TEMPLATE_PATH).convert("RGB")
     draw = ImageDraw.Draw(img)
 
     try:
-        font_23 = ImageFont.truetype("Roboto-Bold.ttf", TEXT_SIZE)
-    except IOError:
+        font_23 = ImageFont.truetype(FONT_PATH, TEXT_SIZE)
+    except OSError:
         try:
             font_23 = ImageFont.load_default(size=TEXT_SIZE)
         except TypeError:
@@ -522,14 +534,14 @@ def generate_pass_image(record):
                 passenger_img = ImageOps.fit(
                     passenger_img,
                     (photo_w, photo_h),
-                    method=Image.Resampling.LANCZOS,
+                    method=RESAMPLE_LANCZOS,
                     centering=(0.5, 0.35)
                 )
                 img.paste(passenger_img, (photo_x, photo_y))
         except Exception as e:
             print(f"Error fetching/pasting passenger photo: {e}")
 
-    # 2. Draw all 9 text fields at exact X, Y coordinates and fixed font size 23
+    # 2. Draw all 9 text fields at exact coordinates (integer-rounded for Pillow compatibility)
     fields = [
         (FIELD_Y["Name"], record.get("Name", "")),
         (FIELD_Y["Enrollment/MIS"], record.get("Enrollment ID", "")),
@@ -543,7 +555,12 @@ def generate_pass_image(record):
     ]
 
     for y_pos, value in fields:
-        draw.text((TEXT_X, y_pos), normalize_cell(value), fill=text_color, font=font_23)
+        clean_text = normalize_cell(value)
+        try:
+            draw.text((round(TEXT_X), round(y_pos)), clean_text, fill=text_color, font=font_23)
+        except UnicodeEncodeError:
+            ascii_text = clean_text.encode("latin-1", "replace").decode("latin-1")
+            draw.text((round(TEXT_X), round(y_pos)), ascii_text, fill=text_color, font=font_23)
 
     img_byte_arr = io.BytesIO()
     img.save(img_byte_arr, format="JPEG", quality=92)
@@ -917,7 +934,12 @@ def view_pass(pass_id):
     if not can_view:
         return f"Unauthorized. Pass is only visible during your allotted timings ({timing_label}).", 403
 
-    img_byte_arr = generate_pass_image(record)
+    try:
+        img_byte_arr = generate_pass_image(record)
+    except Exception:
+        traceback.print_exc()
+        return "Could not generate pass image right now. Please contact the transport office.", 500
+
     response = make_response(send_file(img_byte_arr, mimetype="image/jpeg", as_attachment=False))
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
@@ -1176,13 +1198,18 @@ def admin_download_pass(pass_id):
     if not record:
         return "Pass not found.", 404
 
-    img_byte_arr = generate_pass_image(record)
-    return send_file(
-        img_byte_arr,
-        mimetype="image/jpeg",
-        as_attachment=True,
-        download_name=f"BusPass_{record.get('Enrollment ID')}.jpg"
-    )
+    try:
+        img_byte_arr = generate_pass_image(record)
+        safe_enroll = re.sub(r"[^A-Za-z0-9_-]", "", str(record.get("Enrollment ID", ""))) or pass_id
+        return send_file(
+            img_byte_arr,
+            mimetype="image/jpeg",
+            as_attachment=True,
+            download_name=f"BusPass_{safe_enroll}.jpg"
+        )
+    except Exception as e:
+        traceback.print_exc()
+        return f"Pass generation failed ({type(e).__name__}): {e}", 500
 
 
 if __name__ == "__main__":
