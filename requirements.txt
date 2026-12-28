@@ -1,7 +1,7 @@
 Flask
+gunicorn
 gspread
 oauth2client
-Pillow
 requests
+Pillow
 cloudinary
-gunicorn
