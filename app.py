@@ -27,6 +27,26 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 import cloudinary
 import cloudinary.uploader
 
+# --- OPTIONAL HEIC/HEIF SUPPORT (iPhone photos) ---
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIF_ENABLED = True
+except Exception as _heif_err:
+    print(f"WARNING: pillow-heif not loaded ({_heif_err}). Install pillow-heif for .heic support.")
+    HEIF_ENABLED = False
+
+# --- OPTIONAL FACE-CENTERED CROP (OpenCV) ---
+try:
+    import numpy as np
+    import cv2
+    _CASCADE_PATH = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    FACE_CASCADE = cv2.CascadeClassifier(_CASCADE_PATH) if os.path.exists(_CASCADE_PATH) else None
+except Exception:
+    np = None
+    cv2 = None
+    FACE_CASCADE = None
+
 # --- BASE DIRECTORY & FILE PATHS ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PASS_TEMPLATE_PATH = os.path.join(BASE_DIR, "temporary-bus-pass-final.png")
@@ -62,12 +82,14 @@ IS_PRODUCTION = bool(
     or os.environ.get("ENV", "").lower() == "production"
 )
 
+SESSION_LIFETIME_DAYS = 7
+
 app.config.update(
     MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # 25 MB upload cap
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
     SESSION_COOKIE_SAMESITE="Lax",
-    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    PERMANENT_SESSION_LIFETIME=timedelta(days=SESSION_LIFETIME_DAYS),
 )
 
 # --- ADMIN CREDENTIALS (Render Environment Variables ONLY) ---
@@ -184,6 +206,15 @@ except Exception as e:
     print(f"Google Sheets Connection Error: {e}")
     SPREADSHEET = None
     SHEET = None
+
+
+# --- SECURITY HEADERS ---
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 # --- AUTH, SESSION & RATE-LIMIT HELPERS ---
@@ -311,7 +342,6 @@ def get_window_slot(shift_name, from_dest):
 
 
 def get_window_datetimes(travel_date_str, shift_name, from_dest):
-    """Returns IST-aware (start_dt, end_dt) for the pass's travel date and shift window."""
     slot_cfg = get_window_slot(shift_name, from_dest)
     if not slot_cfg or not DATE_REGEX.fullmatch(normalize_cell(travel_date_str)):
         return None, None
@@ -351,7 +381,6 @@ def csv_safe(val):
 
 
 def check_pdf_magic_bytes(file_storage):
-    """Verifies the uploaded file actually starts with the %PDF signature."""
     pos = file_storage.tell()
     header = file_storage.read(4)
     file_storage.seek(pos)
@@ -359,7 +388,6 @@ def check_pdf_magic_bytes(file_storage):
 
 
 def build_status_magic_link(portal_url, email, enrollment_id):
-    """Builds a direct Check Status URL that auto-fills and submits on load."""
     base = (portal_url or PORTAL_URL or "").rstrip("/")
     if not base:
         return ""
@@ -373,7 +401,6 @@ def build_status_magic_link(portal_url, email, enrollment_id):
 
 # --- PERCEPTUAL IMAGE HASH (DUPLICATE SCREENSHOT DETECTOR) ---
 def compute_dhash(img_stream, hash_size=8):
-    """Generates a 64-bit perceptual difference hash to catch reused screenshots even if resized."""
     try:
         img_stream.seek(0)
         img = Image.open(img_stream).convert("L").resize((hash_size + 1, hash_size), RESAMPLE_LANCZOS)
@@ -393,7 +420,6 @@ def compute_dhash(img_stream, hash_size=8):
 
 
 def is_similar_hash(h1, h2, max_distance=6):
-    """Returns True if two hex dHashes are visually near-identical (Hamming distance <= 6)."""
     if not h1 or not h2 or len(h1) != len(h2):
         return False
     try:
@@ -454,7 +480,6 @@ def get_record_by_id(pass_id):
 
 
 def get_blocked_entries():
-    """Reads optional 'Blocked' worksheet (Enrollment ID, Contact Number, Reason)."""
     if not SPREADSHEET:
         return set(), set()
 
@@ -545,7 +570,6 @@ def release_submission_lock(email, enrollment, utr, release_cooldown=True):
 
 
 def _utr_near_match(a, b):
-    """Returns True if two UTRs differ by only 1 character (possible typo/reuse)."""
     if a == b or abs(len(a) - len(b)) > 1 or min(len(a), len(b)) < 8:
         return False
     if len(a) == len(b):
@@ -565,7 +589,6 @@ def _utr_near_match(a, b):
 
 
 def annotate_flags(records):
-    """Flags duplicate/near-duplicate UTRs AND visually duplicate receipt screenshot hashes."""
     utr_counts = Counter()
     rejected_utrs = set()
     unique_utrs = set()
@@ -704,12 +727,11 @@ def queue_received_email(record, portal_url=""):
     </div>
     """
 
-    thread = threading.Thread(
+    threading.Thread(
         target=_send_brevo_email_worker,
         args=(to_email, name, subject, html_body, text_body, ["bus-pass", "received", f"pass:{pass_id}"]),
         daemon=True
-    )
-    thread.start()
+    ).start()
     return True
 
 
@@ -803,12 +825,11 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
         </div>
         """
 
-    thread = threading.Thread(
+    threading.Thread(
         target=_send_brevo_email_worker,
         args=(to_email, name, subject, html_body, text_body, ["bus-pass", tag_type, f"pass:{pass_id}"]),
         daemon=True
-    )
-    thread.start()
+    ).start()
     return True
 
 
@@ -837,40 +858,95 @@ def extract_cloudinary_public_id(url, resource_type="image"):
     return re.sub(r"\.[^./]+$", "", public_part)
 
 
-# --- IMAGE COMPRESSION & PASS GENERATION HELPERS ---
-def compress_image(upload_file, max_size=(1024, 1024), quality=70):
+# --- IMAGE ORIENTATION, HEIC SUPPORT, FACE-CENTERED CROP & WATERMARK ---
+def open_oriented_rgb(img_source):
+    """Opens JPG/PNG/WEBP/HEIC/HEIF safely and applies EXIF orientation."""
+    img = Image.open(img_source)
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        rgba = img.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[3])
+        return bg
+    return img.convert("RGB")
+
+
+def compress_image(upload_file, max_size=(1024, 1024), quality=72):
+    """Converts any uploaded image (including .heic/.heif) to upright JPEG."""
     try:
-        img = Image.open(upload_file)
-        img = img.convert("RGB")
+        upload_file.seek(0)
+        img = open_oriented_rgb(upload_file)
         img.thumbnail(max_size, RESAMPLE_LANCZOS)
-        img_byte_arr = io.BytesIO()
-        img.save(img_byte_arr, format="JPEG", quality=quality)
-        img_byte_arr.seek(0)
-        return img_byte_arr
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=quality, optimize=True)
+        out.seek(0)
+        return out
     except Exception as e:
         print(f"Compression failed: {e}")
         upload_file.seek(0)
         return upload_file
 
 
-def generate_pass_image(record):
-    """Renders details onto temporary-bus-pass-final.png using exact specified coordinates."""
+def smart_face_crop(pil_img, target_w, target_h):
+    """Centers the crop on the detected face (if OpenCV is available); falls back to upper-center."""
+    pil_img = ImageOps.exif_transpose(pil_img).convert("RGB")
+    centering = (0.5, 0.30)
+
+    if FACE_CASCADE is not None and cv2 is not None and np is not None:
+        try:
+            rgb_arr = np.array(pil_img)
+            gray = cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2GRAY)
+            faces = FACE_CASCADE.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=4, minSize=(40, 40))
+            if len(faces) > 0:
+                x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+                cx = (x + w / 2.0) / max(1.0, pil_img.width)
+                cy = (y + h / 2.0) / max(1.0, pil_img.height)
+                centering = (max(0.0, min(1.0, cx)), max(0.0, min(1.0, cy)))
+        except Exception as e:
+            print(f"Face crop fallback: {e}")
+
+    return ImageOps.fit(pil_img, (target_w, target_h), method=RESAMPLE_LANCZOS, centering=centering)
+
+
+def apply_diagonal_watermark(base_img, text):
+    """Bakes a repeating semi-transparent diagonal watermark onto the pass JPEG."""
+    try:
+        overlay = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
+        wm_layer = Image.new("RGBA", (base_img.width * 2, base_img.height * 2), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(wm_layer)
+
+        wm_size = max(22, int(base_img.width * 0.028))
+        try:
+            wm_font = ImageFont.truetype(FONT_PATH, wm_size)
+        except OSError:
+            wm_font = ImageFont.load_default()
+
+        step_x = max(260, int(base_img.width * 0.45))
+        step_y = max(140, int(base_img.height * 0.14))
+        for y in range(0, wm_layer.height, step_y):
+            for x in range(0, wm_layer.width, step_x):
+                draw.text((x, y), text, fill=(0, 43, 91, 42), font=wm_font)
+
+        rotated = wm_layer.rotate(28, resample=Image.BICUBIC)
+        left = (rotated.width - base_img.width) // 2
+        top = (rotated.height - base_img.height) // 2
+        cropped = rotated.crop((left, top, left + base_img.width, top + base_img.height))
+        overlay = Image.alpha_composite(base_img.convert("RGBA"), cropped)
+        return overlay.convert("RGB")
+    except Exception as e:
+        print(f"Watermark skipped: {e}")
+        return base_img
+
+
+def generate_pass_image(record, photo_bytes=None, preview_mode=False):
+    """Renders details onto temporary-bus-pass-final.png with face-crop and baked watermark."""
     if not os.path.exists(PASS_TEMPLATE_PATH):
         available = sorted(os.listdir(BASE_DIR))
         raise FileNotFoundError(
             f"Pass template missing at '{PASS_TEMPLATE_PATH}'. Files in app folder: {available}"
         )
 
-    raw_template = Image.open(PASS_TEMPLATE_PATH)
-    if raw_template.mode in ("RGBA", "LA") or (
-        raw_template.mode == "P" and "transparency" in raw_template.info
-    ):
-        rgba_template = raw_template.convert("RGBA")
-        img = Image.new("RGB", rgba_template.size, (255, 255, 255))
-        img.paste(rgba_template, mask=rgba_template.split()[3])
-    else:
-        img = raw_template.convert("RGB")
-
+    img = open_oriented_rgb(PASS_TEMPLATE_PATH)
     draw = ImageDraw.Draw(img)
 
     try:
@@ -882,27 +958,28 @@ def generate_pass_image(record):
             font_23 = ImageFont.load_default()
 
     text_color = (0, 43, 91)
+    photo_x, photo_y = round(PHOTO_X), round(PHOTO_Y)
+    photo_w, photo_h = round(PHOTO_WIDTH), round(PHOTO_HEIGHT)
 
-    photo_x = round(PHOTO_X)
-    photo_y = round(PHOTO_Y)
-    photo_w = round(PHOTO_WIDTH)
-    photo_h = round(PHOTO_HEIGHT)
-
-    photo_url = normalize_cell(record.get("Passenger Photo URL"))
-    if photo_url and photo_url.startswith("http"):
+    passenger_img = None
+    if photo_bytes:
         try:
-            photo_response = requests.get(photo_url, timeout=15)
-            if photo_response.status_code == 200:
-                passenger_img = Image.open(io.BytesIO(photo_response.content)).convert("RGB")
-                passenger_img = ImageOps.fit(
-                    passenger_img,
-                    (photo_w, photo_h),
-                    method=RESAMPLE_LANCZOS,
-                    centering=(0.5, 0.35)
-                )
-                img.paste(passenger_img, (photo_x, photo_y))
+            passenger_img = open_oriented_rgb(io.BytesIO(photo_bytes))
         except Exception as e:
-            print(f"Error fetching/pasting passenger photo: {e}")
+            print(f"Preview photo decode error: {e}")
+    else:
+        photo_url = normalize_cell(record.get("Passenger Photo URL"))
+        if photo_url and photo_url.startswith("http"):
+            try:
+                photo_response = requests.get(photo_url, timeout=15)
+                if photo_response.status_code == 200:
+                    passenger_img = open_oriented_rgb(io.BytesIO(photo_response.content))
+            except Exception as e:
+                print(f"Error fetching/pasting passenger photo: {e}")
+
+    if passenger_img is not None:
+        cropped_face = smart_face_crop(passenger_img, photo_w, photo_h)
+        img.paste(cropped_face, (photo_x, photo_y))
 
     fields = [
         (FIELD_Y["Name"], record.get("Name", "")),
@@ -923,6 +1000,12 @@ def generate_pass_image(record):
         except UnicodeEncodeError:
             ascii_text = clean_text.encode("latin-1", "replace").decode("latin-1")
             draw.text((round(TEXT_X), round(y_pos)), ascii_text, fill=text_color, font=font_23)
+
+    if preview_mode:
+        wm_text = "PREVIEW ONLY • NOT VALID FOR TRAVEL"
+    else:
+        wm_text = f"VERIFIED • {normalize_cell(record.get('Enrollment ID'))} • {normalize_cell(record.get('ID'))}"
+    img = apply_diagonal_watermark(img, wm_text)
 
     img_byte_arr = io.BytesIO()
     img.save(img_byte_arr, format="JPEG", quality=92)
@@ -1030,10 +1113,75 @@ def file_too_large(e):
     return redirect(url_for("index"))
 
 
-# --- PUBLIC ROUTES ---
+# --- PUBLIC & UTILITY ROUTES ---
 @app.route("/health")
 def health():
-    return "OK", 200
+    return jsonify({
+        "status": "ok",
+        "heif": HEIF_ENABLED,
+        "face_crop": FACE_CASCADE is not None,
+        "time_ist": get_ist_now().isoformat()
+    }), 200
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    return Response("User-agent: *\nDisallow: /\n", mimetype="text/plain")
+
+
+@app.route("/manifest.json")
+def pwa_manifest():
+    icon_url = url_for("static", filename="favicon.png")
+    return jsonify({
+        "name": "PU Temporary Bus Pass Portal",
+        "short_name": "PU Bus Pass",
+        "description": "Apply, track, and display your Parul University Temporary Bus Pass.",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#001a38",
+        "theme_color": "#002b5b",
+        "icons": [
+            {"src": icon_url, "sizes": "192x192", "type": "image/png"},
+            {"src": icon_url, "sizes": "512x512", "type": "image/png"}
+        ]
+    })
+
+
+@app.route("/preview_pass", methods=["POST"])
+def preview_pass():
+    """Returns a watermarked JPEG live preview of the student's bus pass before submission."""
+    from_dest_type = request.form.get("from_dest_type", "").strip()
+    to_dest_type = request.form.get("to_dest_type", "").strip()
+    from_city = request.form.get("from_city", "").strip()
+    to_city = request.form.get("to_city", "").strip()
+
+    from_dest = "Parul University" if from_dest_type == "Parul University" else (from_city or "City")
+    to_dest = "Parul University" if to_dest_type == "Parul University" else (to_city or "City")
+
+    fake_record = {
+        "ID": "PREVIEW",
+        "Name": request.form.get("name", "").strip() or "Student Name",
+        "Enrollment ID": request.form.get("enrollment", "").strip().upper() or "ENROLLMENT ID",
+        "Contact Number": request.form.get("contact", "").strip() or "Contact",
+        "University Email": request.form.get("email", "").strip() or "student@paruluniversity.ac.in",
+        "Institute": request.form.get("institute", "").strip() or "Institute",
+        "Department": request.form.get("department", "").strip() or "Department",
+        "Date of Travel": request.form.get("travel_date", "").strip() or get_ist_now().strftime("%Y-%m-%d"),
+        "From Destination": from_dest,
+        "To Destination": to_dest,
+    }
+
+    photo_file = request.files.get("passenger_photo")
+    photo_bytes = photo_file.read() if (photo_file and photo_file.filename) else None
+
+    try:
+        img_byte_arr = generate_pass_image(fake_record, photo_bytes=photo_bytes, preview_mode=True)
+        resp = make_response(send_file(img_byte_arr, mimetype="image/jpeg", as_attachment=False))
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        return resp
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
 
 
 @app.route("/")
@@ -1061,7 +1209,6 @@ def index():
                 lookup_error = "Unable to connect to the database right now. Please try again."
 
             if not lookup_error:
-                # FIFO pending list (sheet order: oldest row is #1)
                 pending_ids = [
                     normalize_cell(rec.get("ID"))
                     for rec in all_records
@@ -1085,7 +1232,6 @@ def index():
                         p["shift_timing_label"] = timing_label
                         p["view_token"] = generate_view_token(p.get("ID", ""), rec_enroll, today_ist)
 
-                        # Queue position & estimated approval wait time
                         pid = normalize_cell(p.get("ID"))
                         if p["Status"] == "Pending" and pid in pending_ids:
                             q_pos = pending_ids.index(pid) + 1
@@ -1095,7 +1241,6 @@ def index():
                             p["queue_position"] = None
                             p["est_wait_mins"] = None
 
-                        # IST Countdown start/end timestamps for Approved passes
                         win_start, win_end = get_window_datetimes(
                             p["display_travel_date"],
                             p.get("Shift", ""),
@@ -1148,7 +1293,6 @@ def submit_form():
         flash("Please enter a valid University Email address.", "error")
         return redirect(url_for("index"))
 
-    # --- Blocklist Check (before any uploads) ---
     blocked_enrollments, blocked_phones = get_blocked_entries()
     contact_digits = digits_only(contact)
     contact_last10 = contact_digits[-10:] if len(contact_digits) >= 10 else contact_digits
@@ -1252,7 +1396,7 @@ def submit_form():
     try:
         compressed_screenshot = compress_image(screenshot_file)
         receipt_hash = compute_dhash(compressed_screenshot)
-        upload_result = cloudinary.uploader.upload(compressed_screenshot)
+        upload_result = cloudinary.uploader.upload(compressed_screenshot, format="jpg")
         screenshot_url = upload_result.get("secure_url", "")
     except Exception as e:
         release_submission_lock(email, enrollment, utr_number, release_cooldown=True)
@@ -1261,7 +1405,7 @@ def submit_form():
 
     try:
         compressed_photo = compress_image(photo_file)
-        upload_photo_result = cloudinary.uploader.upload(compressed_photo)
+        upload_photo_result = cloudinary.uploader.upload(compressed_photo, format="jpg")
         photo_url = upload_photo_result.get("secure_url", "")
     except Exception as e:
         release_submission_lock(email, enrollment, utr_number, release_cooldown=True)
@@ -1461,6 +1605,7 @@ def admin_login():
                     session.permanent = True
                     session["admin_authenticated"] = True
                     session["admin_csrf"] = secrets.token_hex(16)
+                    session["admin_login_ts"] = int(time_module.time() * 1000)
                     return redirect(next_url)
                 else:
                     record_failed_login(ip)
@@ -1520,6 +1665,9 @@ def admin_dashboard():
     headcount = compute_headcount(all_records, headcount_date)
     csrf_token = get_or_create_csrf_token("admin_csrf")
 
+    login_ts = int(session.get("admin_login_ts", int(time_module.time() * 1000)))
+    session_expires_ms = login_ts + (SESSION_LIFETIME_DAYS * 24 * 60 * 60 * 1000)
+
     response = make_response(render_template(
         "admin.html",
         requests=filtered_records,
@@ -1535,7 +1683,8 @@ def admin_dashboard():
         rejection_presets=REJECTION_PRESETS,
         csrf_token=csrf_token,
         today_ist=today_ist,
-        email_ready=email_provider_configured()
+        email_ready=email_provider_configured(),
+        session_expires_ms=session_expires_ms
     ))
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return response
@@ -1693,7 +1842,7 @@ def admin_export_csv():
     writer.writerow([
         "ID", "Name", "Enrollment ID", "Contact Number", "University Email",
         "App Date", "Institute", "Department", "Date of Travel",
-        "From Destination", "To Destination", "Shift", "Number of travels",
+        "From Destination", "To Destination", "Shift",
         "Residence Type", "UTR Number", "Flags", "Email Status", "Status", "Rejection Reason"
     ])
     for r in filtered:
@@ -1710,7 +1859,6 @@ def admin_export_csv():
             csv_safe(r.get("From Destination")),
             csv_safe(r.get("To Destination")),
             csv_safe(r.get("Shift")),
-            csv_safe(r.get("Number of travels", "1")),
             csv_safe(r.get("Residence Type")),
             csv_safe(r.get("UTR Number")),
             csv_safe(r.get("utr_flag")),
@@ -1736,9 +1884,9 @@ def admin_cleanup_media():
         return "Database error.", 500
 
     try:
-        days = int(request.form.get("days", "30"))
+        days = int(request.form.get("days", "14"))
     except ValueError:
-        days = 30
+        days = 14
     days = max(7, min(365, days))
 
     cutoff_date = (get_ist_now().date() - timedelta(days=days)).strftime("%Y-%m-%d")
