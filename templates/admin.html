@@ -2,84 +2,441 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Admin Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard — Temporary Bus Pass</title>
     <style>
-        body { font-family: Arial; margin: 20px; background-color: #f8f9fa; }
-        table { width: 100%; border-collapse: collapse; background: white; font-size: 14px; }
-        th, td { border: 1px solid #ddd; padding: 10px; }
-        th { background-color: #002b5b; color: white; }
-        .btn { padding: 5px 10px; color: white; text-decoration: none; border-radius: 4px; display: inline-block; margin-top: 2px; }
-        .approve { background-color: #5cb85c; }
-        .reject { background-color: #d9534f; }
-        .download { background-color: #0275d8; }
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; margin: 0; padding: 16px; background-color: #f4f6f9; color: #222; }
+        .top-bar {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 12px; background: #002b5b; color: #fff; padding: 14px 18px; border-radius: 8px; margin-bottom: 16px;
+        }
+        .top-bar h2 { margin: 0; font-size: 20px; }
+        .top-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .email-pill {
+            font-size: 11px; padding: 4px 8px; border-radius: 12px; font-weight: bold;
+            background: rgba(255,255,255,0.18);
+        }
+        .email-pill.on { background: #28a745; }
+        .email-pill.off { background: #d9534f; }
+
+        .btn {
+            display: inline-block; padding: 7px 12px; color: #fff; text-decoration: none;
+            border: none; border-radius: 4px; font-size: 13px; font-weight: bold; cursor: pointer;
+        }
+        .btn-approve { background-color: #28a745; }
+        .btn-reject { background-color: #dc3545; }
+        .btn-download { background-color: #0275d8; }
+        .btn-secondary { background-color: #6c757d; }
+        .btn-light { background-color: #fff; color: #002b5b; }
+        .btn-warning { background-color: #e67e22; }
+        .btn:hover { opacity: 0.92; }
+
+        .flash-msg { padding: 10px 14px; border-radius: 6px; font-weight: bold; margin-bottom: 14px; font-size: 14px; }
+        .flash-msg.success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .flash-msg.error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+
+        /* Headcount Card */
+        .panel { background: #fff; border-radius: 8px; padding: 14px 16px; box-shadow: 0 2px 5px rgba(0,0,0,0.06); margin-bottom: 16px; }
+        .panel-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+        .panel-header h3 { margin: 0; font-size: 16px; color: #002b5b; }
+        .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+        .kpi { background: #f0f4f8; border-left: 4px solid #002b5b; padding: 10px 12px; border-radius: 4px; }
+        .kpi .label { font-size: 11px; text-transform: uppercase; color: #555; font-weight: bold; }
+        .kpi .value { font-size: 20px; font-weight: bold; color: #002b5b; margin-top: 2px; }
+        .city-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+        .city-chip { border: 1px solid #dde3ea; border-radius: 6px; padding: 8px 10px; font-size: 12px; background: #fafbfc; }
+        .city-chip strong { display: block; color: #002b5b; font-size: 13px; margin-bottom: 2px; }
+
+        /* Status Tabs */
+        .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+        .tab {
+            padding: 8px 14px; border-radius: 20px; text-decoration: none; font-size: 13px; font-weight: bold;
+            background: #e9ecef; color: #333; border: 1px solid transparent;
+        }
+        .tab.active { background: #002b5b; color: #fff; }
+        .tab .count {
+            display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px;
+            font-size: 11px; background: rgba(0,0,0,0.12);
+        }
+        .tab.active .count { background: rgba(255,255,255,0.25); }
+
+        /* Filter Bar */
+        .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; }
+        .filters label { display: block; font-size: 11px; font-weight: bold; color: #555; margin-bottom: 3px; text-transform: uppercase; }
+        .filters input, .filters select {
+            width: 100%; padding: 7px 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; background: #fff;
+        }
+        .filter-btns { display: flex; gap: 6px; }
+
+        /* Cleanup Drawer */
+        .cleanup-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+        .cleanup-form input[type="number"] { width: 80px; padding: 6px; border: 1px solid #ccc; border-radius: 4px; }
+
+        /* Desktop Table */
+        .table-wrap { overflow-x: auto; background: #fff; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.06); }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 1050px; }
+        th, td { border-bottom: 1px solid #e5e7eb; padding: 10px; text-align: left; vertical-align: top; }
+        th { background-color: #002b5b; color: #fff; font-size: 12px; white-space: nowrap; }
+        tr:hover td { background: #f8fafc; }
+        .utr-tag {
+            display: inline-block; font-family: 'Courier New', monospace; font-size: 12px;
+            background: #eef2f7; padding: 2px 6px; border-radius: 4px; border: 1px solid #cfd8e3; word-break: break-all;
+        }
+        .badge { padding: 3px 8px; border-radius: 4px; color: #fff; font-weight: bold; font-size: 11px; display: inline-block; }
+        .Pending { background: #f0ad4e; }
+        .Approved { background: #28a745; }
+        .Rejected { background: #dc3545; }
+        .Expired { background: #6c757d; }
+        .reason-note { font-size: 11px; color: #721c24; margin-top: 4px; background: #f8d7da; padding: 4px 6px; border-radius: 4px; }
+        .action-stack { display: flex; flex-direction: column; gap: 5px; }
+        .action-stack form { margin: 0; }
+        .action-stack .btn { width: 100%; text-align: center; }
+
+        /* Mobile Cards */
+        .mobile-cards { display: none; }
+        .m-card {
+            background: #fff; border-radius: 8px; padding: 14px; margin-bottom: 12px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.06); border-left: 5px solid #002b5b; font-size: 13px;
+        }
+        .m-card-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; margin-bottom: 8px; }
+        .m-card-row { margin-bottom: 5px; }
+        .m-card-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+        .m-card-links a { font-size: 12px; color: #0275d8; font-weight: bold; text-decoration: none; border: 1px solid #0275d8; padding: 4px 8px; border-radius: 4px; }
+        .m-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .m-card-actions form { flex: 1; margin: 0; }
+        .m-card-actions .btn { flex: 1; width: 100%; text-align: center; padding: 9px; }
+
+        /* Rejection Modal */
+        .modal-backdrop {
+            display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+            z-index: 1000; align-items: center; justify-content: center; padding: 16px;
+        }
+        .modal-backdrop.open { display: flex; }
+        .modal-box { background: #fff; width: 100%; max-width: 440px; border-radius: 8px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+        .modal-box h3 { margin: 0 0 8px 0; color: #b02a37; }
+        .preset-wrap { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+        .preset-btn {
+            background: #f0f4f8; border: 1px solid #cfd8e3; border-radius: 14px;
+            padding: 4px 10px; font-size: 12px; cursor: pointer; color: #222;
+        }
+        .preset-btn:hover { background: #dde7f3; }
+        .modal-box textarea { width: 100%; min-height: 75px; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; margin-bottom: 12px; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+        .meta-line { font-size: 12px; color: #555; margin-bottom: 10px; }
+
+        @media (max-width: 768px) {
+            body { padding: 10px; }
+            .table-wrap { display: none; }
+            .mobile-cards { display: block; }
+            .top-bar h2 { font-size: 18px; }
+        }
     </style>
 </head>
 <body>
-    <h2>Admin Dashboard</h2>
-    <table>
-        <thead>
-            <tr>
-                <th>ID</th>
-                <th>Name / Enrollment</th>
-                <th>Email / Contact</th>
-                <th>App Date</th>
-                <th>Date of Travel</th>
-                <th>Route (From - To)</th>
-                <th>Shift</th>
-                <th>Travels</th>
-                <th>Residence / Gate Pass</th>
-                <th>Photo</th>
-                <th>Screenshot</th>
-                <th>Status</th>
-                <th>Action</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for req in requests %}
-            <tr>
-                <td>{{ req['ID'] }}</td>
-                <td><strong>{{ req['Name'] }}</strong><br><small>{{ req['Enrollment ID'] }}</small></td>
-                <td>{{ req['University Email'] }}<br><small>{{ req['Contact Number'] }}</small></td>
-                <td>{{ req['Date'] }}</td>
-                <td>{{ req['display_travel_date'] }}</td>
-                <td>{{ req['From Destination'] }}<br>↓<br>{{ req['To Destination'] }}</td>
-                <td>{{ req['Shift'] }}</td>
-                <td>{{ req['Number of travels'] }}</td>
-                <td>
-                    <strong>{{ req['Residence Type'] }}</strong>
-                    {% if req['Gate Pass URL'] %}
-                        <br><a href="{{ req['Gate Pass URL'] }}" target="_blank">View Gate Pass (PDF)</a>
-                    {% endif %}
-                </td>
-                <td>
-                    {% if req['Passenger Photo URL'] %}
-                        <a href="{{ req['Passenger Photo URL'] }}" target="_blank">View Photo</a>
-                    {% else %}
-                        No Photo
-                    {% endif %}
-                </td>
-                <td>
-                    {% if req['Screenshot URL'] %}
-                        <a href="{{ req['Screenshot URL'] }}" target="_blank">View Payment</a>
-                    {% else %}
-                        No Image
-                    {% endif %}
-                </td>
-                <td><strong>{{ req['Status'] }}</strong></td>
-                <td>
-                    {% if req['Status'] == 'Pending' %}
-                        <a href="/admin/action/{{ req['ID'] }}/approve" class="btn approve">Approve</a>
-                        <a href="/admin/action/{{ req['ID'] }}/reject" class="btn reject">Reject</a>
-                    {% elif req['Status'] == 'Approved' %}
-                        <a href="/admin/download/{{ req['ID'] }}" class="btn download">Download</a>
-                    {% elif req['Status'] == 'Expired' %}
-                        <span style="color: gray; font-weight: bold;">Expired</span><br>
-                        <a href="/admin/download/{{ req['ID'] }}" class="btn download">Download</a>
-                    {% endif %}
-                </td>
-            </tr>
+    <div class="top-bar">
+        <h2>PU Bus Pass Admin Dashboard</h2>
+        <div class="top-actions">
+            <span class="email-pill {{ 'on' if email_ready else 'off' }}">
+                Email: {{ 'Ready' if email_ready else 'Not Configured' }}
+            </span>
+            <a href="{{ url_for('admin_dashboard', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q, refresh=1) }}" class="btn btn-light">↻ Refresh</a>
+            <a href="{{ url_for('admin_export_csv', status=status_f, date=date_f, shift=shift_f, city=city_f, q=search_q) }}" class="btn btn-approve">⬇ Export CSV</a>
+        </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, msg in messages %}
+                <div class="flash-msg {{ category }}">{{ msg }}</div>
             {% endfor %}
-        </tbody>
-    </table>
+        {% endif %}
+    {% endwith %}
+
+    <!-- Daily Bus Headcount -->
+    <div class="panel">
+        <div class="panel-header">
+            <h3>Daily Bus Headcount — {{ headcount.date }}</h3>
+            <span style="font-size:12px;color:#555;">Approved passes grouped by direction &amp; city</span>
+        </div>
+        <div class="kpi-row">
+            <div class="kpi"><div class="label">Approved Total</div><div class="value">{{ headcount.total_approved }}</div></div>
+            <div class="kpi" style="border-left-color:#f0ad4e;"><div class="label">Pending Review</div><div class="value">{{ headcount.total_pending }}</div></div>
+            <div class="kpi" style="border-left-color:#0275d8;"><div class="label">City → PU (AM)</div><div class="value">{{ headcount.to_pu_total }}</div></div>
+            <div class="kpi" style="border-left-color:#6f42c1;"><div class="label">PU → City (PM)</div><div class="value">{{ headcount.from_pu_total }}</div></div>
+            <div class="kpi" style="border-left-color:#28a745;"><div class="label">Morning Shift</div><div class="value">{{ headcount.morning_shift }}</div></div>
+            <div class="kpi" style="border-left-color:#17a2b8;"><div class="label">Admin Shift</div><div class="value">{{ headcount.admin_shift }}</div></div>
+        </div>
+        <div class="city-grid">
+            {% for c in headcount.cities %}
+            <div class="city-chip">
+                <strong>{{ c.city }} ({{ c.total }})</strong>
+                To PU: {{ c.to_pu }} &nbsp;|&nbsp; From PU: {{ c.from_pu }}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Tabs & Filters -->
+    <div class="panel">
+        <div class="tabs">
+            {% for tab in ['All', 'Pending', 'Approved', 'Rejected', 'Expired'] %}
+            <a href="{{ url_for('admin_dashboard', status=tab, date=date_f, shift=shift_f, city=city_f, q=search_q) }}"
+               class="tab {{ 'active' if status_f == tab else '' }}">
+                {{ tab }}<span class="count">{{ tab_counts[tab] }}</span>
+            </a>
+            {% endfor %}
+        </div>
+
+        <form method="GET" action="{{ url_for('admin_dashboard') }}" class="filters">
+            <input type="hidden" name="status" value="{{ status_f }}">
+            <div>
+                <label>Date of Travel</label>
+                <input type="date" name="date" value="{{ date_f }}">
+            </div>
+            <div>
+                <label>Shift</label>
+                <select name="shift">
+                    <option value="All" {{ 'selected' if shift_f == 'All' else '' }}>All Shifts</option>
+                    <option value="Morning Shift" {{ 'selected' if shift_f == 'Morning Shift' else '' }}>Morning Shift</option>
+                    <option value="Admin Shift" {{ 'selected' if shift_f == 'Admin Shift' else '' }}>Admin Shift</option>
+                </select>
+            </div>
+            <div>
+                <label>City</label>
+                <select name="city">
+                    <option value="All" {{ 'selected' if city_f == 'All' else '' }}>All Cities</option>
+                    {% for city in city_list %}
+                    <option value="{{ city }}" {{ 'selected' if city_f == city else '' }}>{{ city }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label>Search (Enrollment / Name / UTR)</label>
+                <input type="text" name="q" value="{{ search_q }}" placeholder="Enrollment, UTR, Email, ID...">
+            </div>
+            <div class="filter-btns">
+                <button type="submit" class="btn btn-download" style="flex:1;">Apply</button>
+                <a href="{{ url_for('admin_dashboard', status=status_f) }}" class="btn btn-secondary" style="flex:1;text-align:center;">Clear</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- Cloudinary Cleanup -->
+    <div class="panel">
+        <details>
+            <summary style="cursor:pointer;font-weight:bold;color:#002b5b;font-size:14px;">🗑 Cleanup Old Cloudinary Media (Photos / Receipts / Gate Pass PDFs)</summary>
+            <form method="POST" action="{{ url_for('admin_cleanup_media') }}" class="cleanup-form" style="margin-top:10px;"
+                  onsubmit="return confirm('Permanently delete Cloudinary files for passes older than the selected number of days?');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <span>Delete media for travel dates older than</span>
+                <input type="number" name="days" value="30" min="7" max="365" required>
+                <span>days (minimum 7 days).</span>
+                <button type="submit" class="btn btn-warning">Purge Old Media</button>
+            </form>
+        </details>
+    </div>
+
+    <div class="meta-line">Showing <strong>{{ requests|length }}</strong> of <strong>{{ total_count }}</strong> application(s).</div>
+
+    <!-- Desktop Table -->
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID / Date</th>
+                    <th>Student</th>
+                    <th>Contact / Email</th>
+                    <th>Travel Date</th>
+                    <th>Route &amp; Shift</th>
+                    <th>Residence / Gate Pass</th>
+                    <th>Payment &amp; UTR</th>
+                    <th>Photo</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% if requests %}
+                    {% for req in requests %}
+                    <tr>
+                        <td><strong>{{ req['ID'] }}</strong><br><small>{{ req['Date'] }}</small></td>
+                        <td><strong>{{ req['Name'] }}</strong><br><small>{{ req['Enrollment ID'] }}</small><br><small style="color:#666;">{{ req['Institute'] }} — {{ req['Department'] }}</small></td>
+                        <td>{{ req['University Email'] }}<br><small>{{ req['Contact Number'] }}</small></td>
+                        <td><strong>{{ req['display_travel_date'] }}</strong></td>
+                        <td>{{ req['From Destination'] }}<br>↓<br>{{ req['To Destination'] }}<br><small style="color:#002b5b;font-weight:bold;">{{ req['Shift'] }}</small></td>
+                        <td>
+                            <strong>{{ req['Residence Type'] }}</strong>
+                            {% if req['Gate Pass URL'] and req['Gate Pass URL'] != 'Purged' %}
+                                <br><a href="{{ req['Gate Pass URL'] }}" target="_blank" rel="noopener noreferrer">View PDF</a>
+                            {% elif req['Gate Pass URL'] == 'Purged' %}
+                                <br><small style="color:#888;">Purged</small>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if req['UTR Number'] %}
+                                <span class="utr-tag">{{ req['UTR Number'] }}</span><br>
+                            {% else %}
+                                <small style="color:#888;">No UTR</small><br>
+                            {% endif %}
+                            {% if req['Screenshot URL'] and req['Screenshot URL'] != 'Purged' %}
+                                <a href="{{ req['Screenshot URL'] }}" target="_blank" rel="noopener noreferrer">View Receipt</a>
+                            {% elif req['Screenshot URL'] == 'Purged' %}
+                                <small style="color:#888;">Purged</small>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if req['Passenger Photo URL'] and req['Passenger Photo URL'] != 'Purged' %}
+                                <a href="{{ req['Passenger Photo URL'] }}" target="_blank" rel="noopener noreferrer">View Photo</a>
+                            {% elif req['Passenger Photo URL'] == 'Purged' %}
+                                <small style="color:#888;">Purged</small>
+                            {% else %}
+                                <small style="color:#888;">No Photo</small>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="badge {{ req['Status'] }}">{{ req['Status'] }}</span>
+                            {% if req['Status'] == 'Rejected' and req['Rejection Reason'] %}
+                                <div class="reason-note">{{ req['Rejection Reason'] }}</div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="action-stack">
+                                {% if req['Status'] == 'Pending' %}
+                                    <form method="POST" action="{{ url_for('admin_action', pass_id=req['ID'], action='approve') }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <input type="hidden" name="return_url" value="{{ request.full_path }}">
+                                        <button type="submit" class="btn btn-approve">Approve</button>
+                                    </form>
+                                    <button type="button" class="btn btn-reject open-reject-btn"
+                                            data-pass-id="{{ req['ID'] }}"
+                                            data-student-name="{{ req['Name'] }}">
+                                        Reject
+                                    </button>
+                                {% elif req['Status'] in ('Approved', 'Expired') %}
+                                    <a href="{{ url_for('admin_download_pass', pass_id=req['ID']) }}" class="btn btn-download">Download</a>
+                                {% else %}
+                                    <small style="color:#888;">Closed</small>
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                {% else %}
+                    <tr><td colspan="10" style="text-align:center;color:#666;padding:24px;">No applications match these filters.</td></tr>
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Mobile Card View -->
+    <div class="mobile-cards">
+        {% if requests %}
+            {% for req in requests %}
+            <div class="m-card" style="border-left-color: {{ '#f0ad4e' if req['Status']=='Pending' else ('#28a745' if req['Status']=='Approved' else ('#dc3545' if req['Status']=='Rejected' else '#6c757d')) }};">
+                <div class="m-card-head">
+                    <div>
+                        <strong>{{ req['Name'] }}</strong><br>
+                        <small>{{ req['Enrollment ID'] }} • ID: {{ req['ID'] }}</small>
+                    </div>
+                    <span class="badge {{ req['Status'] }}">{{ req['Status'] }}</span>
+                </div>
+                <div class="m-card-row"><strong>Travel:</strong> {{ req['display_travel_date'] }} &nbsp;|&nbsp; <strong>{{ req['Shift'] }}</strong></div>
+                <div class="m-card-row"><strong>Route:</strong> {{ req['From Destination'] }} → {{ req['To Destination'] }}</div>
+                <div class="m-card-row"><strong>Residence:</strong> {{ req['Residence Type'] }} &nbsp;|&nbsp; <strong>UTR:</strong> <span class="utr-tag">{{ req['UTR Number'] or '—' }}</span></div>
+                <div class="m-card-row"><small>{{ req['University Email'] }} • {{ req['Contact Number'] }}</small></div>
+                {% if req['Status'] == 'Rejected' and req['Rejection Reason'] %}
+                    <div class="reason-note">{{ req['Rejection Reason'] }}</div>
+                {% endif %}
+                <div class="m-card-links">
+                    {% if req['Passenger Photo URL'] and req['Passenger Photo URL'] != 'Purged' %}
+                        <a href="{{ req['Passenger Photo URL'] }}" target="_blank" rel="noopener noreferrer">Photo</a>
+                    {% endif %}
+                    {% if req['Screenshot URL'] and req['Screenshot URL'] != 'Purged' %}
+                        <a href="{{ req['Screenshot URL'] }}" target="_blank" rel="noopener noreferrer">Payment</a>
+                    {% endif %}
+                    {% if req['Gate Pass URL'] and req['Gate Pass URL'] != 'Purged' %}
+                        <a href="{{ req['Gate Pass URL'] }}" target="_blank" rel="noopener noreferrer">Gate Pass PDF</a>
+                    {% endif %}
+                </div>
+                <div class="m-card-actions">
+                    {% if req['Status'] == 'Pending' %}
+                        <form method="POST" action="{{ url_for('admin_action', pass_id=req['ID'], action='approve') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="return_url" value="{{ request.full_path }}">
+                            <button type="submit" class="btn btn-approve">Approve</button>
+                        </form>
+                        <button type="button" class="btn btn-reject open-reject-btn"
+                                data-pass-id="{{ req['ID'] }}"
+                                data-student-name="{{ req['Name'] }}">
+                            Reject
+                        </button>
+                    {% elif req['Status'] in ('Approved', 'Expired') %}
+                        <a href="{{ url_for('admin_download_pass', pass_id=req['ID']) }}" class="btn btn-download">Download Pass</a>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        {% else %}
+            <div class="panel" style="text-align:center;color:#666;">No applications match these filters.</div>
+        {% endif %}
+    </div>
+
+    <!-- Rejection Reason Modal -->
+    <div id="reject-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+        <div class="modal-box">
+            <h3>Reject Application</h3>
+            <p id="reject-modal-desc" style="font-size:13px;margin:0 0 8px 0;color:#444;"></p>
+            <div class="preset-wrap">
+                {% for preset in rejection_presets %}
+                <button type="button" class="preset-btn" data-reason="{{ preset }}">{{ preset }}</button>
+                {% endfor %}
+            </div>
+            <form id="reject-form" method="POST" action="">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="return_url" value="{{ request.full_path }}">
+                <textarea id="reject-reason-input" name="reason" maxlength="250" placeholder="Enter reason for rejection (shown to student and sent by email)..." required></textarea>
+                <div class="modal-actions">
+                    <button type="button" id="cancel-reject-btn" class="btn btn-secondary">Cancel</button>
+                    <button type="submit" class="btn btn-reject">Confirm Reject &amp; Email</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const modal = document.getElementById('reject-modal');
+        const rejectForm = document.getElementById('reject-form');
+        const rejectDesc = document.getElementById('reject-modal-desc');
+        const rejectReason = document.getElementById('reject-reason-input');
+
+        document.querySelectorAll('.open-reject-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const passId = btn.getAttribute('data-pass-id');
+                const studentName = btn.getAttribute('data-student-name');
+                rejectForm.action = `/admin/action/${encodeURIComponent(passId)}/reject`;
+                rejectDesc.textContent = `Pass ${passId} — ${studentName}. Select a preset or write a custom reason:`;
+                rejectReason.value = '';
+                modal.classList.add('open');
+                rejectReason.focus();
+            });
+        });
+
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                rejectReason.value = btn.getAttribute('data-reason');
+                rejectReason.focus();
+            });
+        });
+
+        document.getElementById('cancel-reject-btn').addEventListener('click', () => {
+            modal.classList.remove('open');
+        });
+
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) modal.classList.remove('open');
+        });
+    </script>
 </body>
 </html>
