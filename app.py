@@ -40,8 +40,8 @@ SHIFT_WINDOWS = {
             "label": "4:30 AM – 8:00 AM"
         },
         "from_pu": {
-            "range": (time(12, 0), time(13, 0)),
-            "label": "12:00 PM – 1:00 PM"
+            "range": (time(13, 0), time(16, 0)),
+            "label": "1:00 PM – 4:00 PM"
         }
     },
     "Admin Shift": {
