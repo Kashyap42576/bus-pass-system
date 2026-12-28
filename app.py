@@ -12,6 +12,7 @@ import traceback
 import time as time_module
 from collections import Counter
 from functools import wraps
+from urllib.parse import urlencode
 from datetime import datetime, time, timezone, timedelta
 
 import requests
@@ -297,34 +298,43 @@ def get_effective_status(record, today_ist):
     return raw_status
 
 
-def is_within_allowed_window(shift_name, from_dest, now_ist):
+def get_window_slot(shift_name, from_dest):
     shift_cfg = SHIFT_WINDOWS.get(normalize_cell(shift_name))
     if not shift_cfg:
-        return False, "No valid shift assigned"
-
+        return None
     from_clean = normalize_cell(from_dest)
     if from_clean == "Parul University":
-        slot_cfg = shift_cfg["from_pu"]
-    elif from_clean in ALLOWED_CITIES:
-        slot_cfg = shift_cfg["from_city"]
-    else:
-        return False, "No valid starting destination assigned"
+        return shift_cfg["from_pu"]
+    if from_clean in ALLOWED_CITIES:
+        return shift_cfg["from_city"]
+    return None
 
+
+def get_window_datetimes(travel_date_str, shift_name, from_dest):
+    """Returns IST-aware (start_dt, end_dt) for the pass's travel date and shift window."""
+    slot_cfg = get_window_slot(shift_name, from_dest)
+    if not slot_cfg or not DATE_REGEX.fullmatch(normalize_cell(travel_date_str)):
+        return None, None
+    try:
+        t_date = datetime.strptime(travel_date_str, "%Y-%m-%d").date()
+        start_t, end_t = slot_cfg["range"]
+        return datetime.combine(t_date, start_t, tzinfo=IST), datetime.combine(t_date, end_t, tzinfo=IST)
+    except Exception:
+        return None, None
+
+
+def is_within_allowed_window(shift_name, from_dest, now_ist):
+    slot_cfg = get_window_slot(shift_name, from_dest)
+    if not slot_cfg:
+        return False, "No valid shift or destination assigned"
     start_t, end_t = slot_cfg["range"]
     current_t = now_ist.time()
     return (start_t <= current_t <= end_t), slot_cfg["label"]
 
 
 def get_timing_label_for_record(record):
-    shift_cfg = SHIFT_WINDOWS.get(normalize_cell(record.get("Shift")))
-    if not shift_cfg:
-        return "As per allotted shift"
-    from_clean = normalize_cell(record.get("From Destination"))
-    if from_clean == "Parul University":
-        return shift_cfg["from_pu"]["label"]
-    if from_clean in ALLOWED_CITIES:
-        return shift_cfg["from_city"]["label"]
-    return "As per allotted shift"
+    slot_cfg = get_window_slot(record.get("Shift"), record.get("From Destination"))
+    return slot_cfg["label"] if slot_cfg else "As per allotted shift"
 
 
 def generate_view_token(pass_id, enrollment, today_ist):
@@ -346,6 +356,51 @@ def check_pdf_magic_bytes(file_storage):
     header = file_storage.read(4)
     file_storage.seek(pos)
     return header == b"%PDF"
+
+
+def build_status_magic_link(portal_url, email, enrollment_id):
+    """Builds a direct Check Status URL that auto-fills and submits on load."""
+    base = (portal_url or PORTAL_URL or "").rstrip("/")
+    if not base:
+        return ""
+    params = urlencode({
+        "email": normalize_cell(email),
+        "enroll": normalize_cell(enrollment_id).upper(),
+        "auto": "1",
+    })
+    return f"{base}/?{params}#status-section"
+
+
+# --- PERCEPTUAL IMAGE HASH (DUPLICATE SCREENSHOT DETECTOR) ---
+def compute_dhash(img_stream, hash_size=8):
+    """Generates a 64-bit perceptual difference hash to catch reused screenshots even if resized."""
+    try:
+        img_stream.seek(0)
+        img = Image.open(img_stream).convert("L").resize((hash_size + 1, hash_size), RESAMPLE_LANCZOS)
+        pixels = list(img.getdata())
+        diff = []
+        for row in range(hash_size):
+            for col in range(hash_size):
+                left = pixels[row * (hash_size + 1) + col]
+                right = pixels[row * (hash_size + 1) + col + 1]
+                diff.append("1" if left > right else "0")
+        img_stream.seek(0)
+        return hex(int("".join(diff), 2))[2:].zfill(16)
+    except Exception as e:
+        print(f"dhash error: {e}")
+        img_stream.seek(0)
+        return ""
+
+
+def is_similar_hash(h1, h2, max_distance=6):
+    """Returns True if two hex dHashes are visually near-identical (Hamming distance <= 6)."""
+    if not h1 or not h2 or len(h1) != len(h2):
+        return False
+    try:
+        xor_val = int(h1, 16) ^ int(h2, 16)
+        return bin(xor_val).count("1") <= max_distance
+    except ValueError:
+        return False
 
 
 # --- SHEET CACHE & BLOCKLIST HELPERS ---
@@ -509,20 +564,23 @@ def _utr_near_match(a, b):
     return True
 
 
-def annotate_utr_flags(records):
-    """Flags duplicate, previously-rejected, or near-duplicate UTRs for admin review."""
+def annotate_flags(records):
+    """Flags duplicate/near-duplicate UTRs AND visually duplicate receipt screenshot hashes."""
     utr_counts = Counter()
     rejected_utrs = set()
     unique_utrs = set()
+    hash_entries = []
 
     for r in records:
         u = normalize_cell(r.get("UTR Number")).upper()
-        if not u:
-            continue
-        utr_counts[u] += 1
-        unique_utrs.add(u)
-        if r.get("_raw_status") == "Rejected" or r.get("Status") == "Rejected":
-            rejected_utrs.add(u)
+        if u:
+            utr_counts[u] += 1
+            unique_utrs.add(u)
+            if r.get("_raw_status") == "Rejected" or r.get("Status") == "Rejected":
+                rejected_utrs.add(u)
+        h = normalize_cell(r.get("Receipt Hash")).lower()
+        if h:
+            hash_entries.append((r.get("ID", ""), h))
 
     near_matches = set()
     if len(unique_utrs) <= 400:
@@ -532,6 +590,16 @@ def annotate_utr_flags(records):
                 if _utr_near_match(u_list[i], u_list[j]):
                     near_matches.add(u_list[i])
                     near_matches.add(u_list[j])
+
+    dup_img_map = {}
+    if len(hash_entries) <= 500:
+        for i in range(len(hash_entries)):
+            id_a, h_a = hash_entries[i]
+            for j in range(i + 1, len(hash_entries)):
+                id_b, h_b = hash_entries[j]
+                if id_a and id_b and id_a != id_b and is_similar_hash(h_a, h_b):
+                    dup_img_map.setdefault(id_a, set()).add(id_b)
+                    dup_img_map.setdefault(id_b, set()).add(id_a)
 
     for r in records:
         u = normalize_cell(r.get("UTR Number")).upper()
@@ -543,6 +611,12 @@ def annotate_utr_flags(records):
                 flags.append("Prev. Rejected UTR")
             elif u in near_matches:
                 flags.append("Similar UTR Found")
+
+        pid = r.get("ID", "")
+        if pid in dup_img_map:
+            matched = ", ".join(sorted(dup_img_map[pid])[:2])
+            flags.append(f"Duplicate Screenshot ({matched})")
+
         r["utr_flag"] = " • ".join(flags)
 
 
@@ -591,11 +665,11 @@ def queue_received_email(record, portal_url=""):
     travel_date = get_travel_date(record)
     route = f"{record.get('From Destination', '')} → {record.get('To Destination', '')}"
     shift = normalize_cell(record.get("Shift"))
-    link = (portal_url or PORTAL_URL or "").rstrip("/")
+    magic_link = build_status_magic_link(portal_url or PORTAL_URL, to_email, enrollment)
 
     e_name, e_enroll, e_id = html.escape(name), html.escape(enrollment), html.escape(pass_id)
     e_date, e_route, e_shift = html.escape(travel_date), html.escape(route), html.escape(shift)
-    e_link = html.escape(link)
+    e_link = html.escape(magic_link)
 
     subject = f"Application Received — {pass_id} ({travel_date})"
     text_body = (
@@ -607,7 +681,7 @@ def queue_received_email(record, portal_url=""):
         f"Route: {route}\n"
         f"Shift: {shift}\n\n"
         f"Status: Pending Review. You will receive another email once it is approved or rejected.\n"
-        f"Check status anytime at {link}\n"
+        f"Check status in one click: {magic_link}\n"
     )
     html_body = f"""
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
@@ -625,7 +699,7 @@ def queue_received_email(record, portal_url=""):
           <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Shift</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_shift}</td></tr>
         </table>
         <p>We will notify you by email as soon as the transport team reviews your application.</p>
-        {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Check Application Status</a></p>' if link else ''}
+        {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Check Status (One-Click)</a></p>' if magic_link else ''}
       </div>
     </div>
     """
@@ -651,7 +725,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
     route = f"{record.get('From Destination', '')} → {record.get('To Destination', '')}"
     shift = normalize_cell(record.get("Shift"))
     timing = get_timing_label_for_record(record)
-    link = (portal_url or PORTAL_URL or "").rstrip("/")
+    magic_link = build_status_magic_link(portal_url or PORTAL_URL, to_email, enrollment)
 
     e_name = html.escape(name)
     e_enroll = html.escape(enrollment)
@@ -661,7 +735,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
     e_shift = html.escape(shift)
     e_timing = html.escape(timing)
     e_reason = html.escape(reason)
-    e_link = html.escape(link)
+    e_link = html.escape(magic_link)
 
     if new_status == "Approved":
         subject = f"Temporary Bus Pass Approved — {pass_id} ({travel_date})"
@@ -674,8 +748,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
             f"Route: {route}\n"
             f"Shift: {shift}\n"
             f"Viewing Window: {timing} IST\n\n"
-            f"To view your live pass during the allotted window, visit {link} and enter "
-            f"both your University Email and Enrollment ID under Check Status.\n"
+            f"View your live pass directly during the allotted window: {magic_link}\n"
         )
         html_body = f"""
         <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
@@ -693,8 +766,8 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
               <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Shift</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_shift}</td></tr>
               <tr><td style="padding:8px;border:1px solid #e2e8f0;"><strong>Visible Window</strong></td><td style="padding:8px;border:1px solid #e2e8f0;">{e_timing} IST</td></tr>
             </table>
-            <p>Open the portal during your allotted shift timing and enter <strong>both your University Email and Enrollment ID</strong> under <em>Check Status</em>.</p>
-            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Open Bus Pass Portal</a></p>' if link else ''}
+            <p>Tap the button below during your allotted shift timing to open your live pass automatically.</p>
+            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">View Live Pass (One-Click)</a></p>' if magic_link else ''}
           </div>
         </div>
         """
@@ -708,7 +781,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
             f"Date of Travel: {travel_date}\n"
             f"Route: {route}\n"
             f"Reason: {reason}\n\n"
-            f"Please review the reason above and submit a corrected application at {link} if needed.\n"
+            f"View details or re-apply here: {magic_link}\n"
         )
         html_body = f"""
         <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
@@ -725,7 +798,7 @@ def queue_status_email(record, new_status, reason="", portal_url=""):
                <strong>Date of Travel:</strong> {e_date}<br>
                <strong>Route:</strong> {e_route}</p>
             <p>If applicable, please fix the issue and submit a fresh application on the portal.</p>
-            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Go to Bus Pass Portal</a></p>' if link else ''}
+            {f'<p><a href="{e_link}" style="display:inline-block;background:#002b5b;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;font-weight:bold;">Open Status Page</a></p>' if magic_link else ''}
           </div>
         </div>
         """
@@ -870,7 +943,7 @@ def enrich_records(records, today_ist):
         item["email_status"] = em_status
         item["email_badge_class"] = email_badge_class(em_status)
         enriched.append(item)
-    annotate_utr_flags(enriched)
+    annotate_flags(enriched)
     enriched.reverse()
     return enriched
 
@@ -896,7 +969,8 @@ def apply_admin_filters(records, status_f, date_f, shift_f, city_f, search_q):
                 r.get("University Email", ""),
                 r.get("UTR Number", ""),
                 r.get("Contact Number", ""),
-                r.get("email_status", "")
+                r.get("email_status", ""),
+                r.get("utr_flag", "")
             ]).lower()
             if q not in haystack:
                 continue
@@ -987,6 +1061,13 @@ def index():
                 lookup_error = "Unable to connect to the database right now. Please try again."
 
             if not lookup_error:
+                # FIFO pending list (sheet order: oldest row is #1)
+                pending_ids = [
+                    normalize_cell(rec.get("ID"))
+                    for rec in all_records
+                    if (normalize_cell(rec.get("Status")) or "Pending").lower() == "pending"
+                ]
+
                 email_lc = search_email.lower()
                 for r in all_records:
                     rec_email = normalize_cell(r.get("University Email")).lower()
@@ -1003,6 +1084,27 @@ def index():
                         p["can_view_now"] = (p["Status"] == "Approved" and can_view)
                         p["shift_timing_label"] = timing_label
                         p["view_token"] = generate_view_token(p.get("ID", ""), rec_enroll, today_ist)
+
+                        # Queue position & estimated approval wait time
+                        pid = normalize_cell(p.get("ID"))
+                        if p["Status"] == "Pending" and pid in pending_ids:
+                            q_pos = pending_ids.index(pid) + 1
+                            p["queue_position"] = q_pos
+                            p["est_wait_mins"] = max(2, q_pos * 2)
+                        else:
+                            p["queue_position"] = None
+                            p["est_wait_mins"] = None
+
+                        # IST Countdown start/end timestamps for Approved passes
+                        win_start, win_end = get_window_datetimes(
+                            p["display_travel_date"],
+                            p.get("Shift", ""),
+                            p.get("From Destination", "")
+                        )
+                        p["countdown_start_iso"] = win_start.isoformat() if win_start else ""
+                        p["countdown_end_iso"] = win_end.isoformat() if win_end else ""
+                        p["server_now_iso"] = now_ist.isoformat()
+
                         user_passes.append(p)
                 user_passes.reverse()
 
@@ -1132,6 +1234,7 @@ def submit_form():
     gate_pass_url = ""
     screenshot_url = ""
     photo_url = ""
+    receipt_hash = ""
 
     if residence_type == "Hostelite":
         try:
@@ -1148,6 +1251,7 @@ def submit_form():
 
     try:
         compressed_screenshot = compress_image(screenshot_file)
+        receipt_hash = compute_dhash(compressed_screenshot)
         upload_result = cloudinary.uploader.upload(compressed_screenshot)
         screenshot_url = upload_result.get("secure_url", "")
     except Exception as e:
@@ -1186,6 +1290,7 @@ def submit_form():
         "Passenger Photo URL": photo_url,
         "Screenshot URL": screenshot_url,
         "UTR Number": utr_number,
+        "Receipt Hash": receipt_hash,
         "Rejection Reason": "",
         "Email Status": email_status_initial,
         "Status": "Pending"
@@ -1197,7 +1302,8 @@ def submit_form():
             row_data = [
                 pass_id, name, enrollment, contact, email, date, institute, department,
                 travel_date, from_dest, to_dest, shift, travels, residence_type,
-                gate_pass_url, photo_url, screenshot_url, utr_number, "", email_status_initial, "Pending"
+                gate_pass_url, photo_url, screenshot_url, utr_number, receipt_hash,
+                "", email_status_initial, "Pending"
             ]
 
         SHEET.append_row(row_data, value_input_option="RAW")
@@ -1588,7 +1694,7 @@ def admin_export_csv():
         "ID", "Name", "Enrollment ID", "Contact Number", "University Email",
         "App Date", "Institute", "Department", "Date of Travel",
         "From Destination", "To Destination", "Shift", "Number of travels",
-        "Residence Type", "UTR Number", "Email Status", "Status", "Rejection Reason"
+        "Residence Type", "UTR Number", "Flags", "Email Status", "Status", "Rejection Reason"
     ])
     for r in filtered:
         writer.writerow([
@@ -1607,6 +1713,7 @@ def admin_export_csv():
             csv_safe(r.get("Number of travels", "1")),
             csv_safe(r.get("Residence Type")),
             csv_safe(r.get("UTR Number")),
+            csv_safe(r.get("utr_flag")),
             csv_safe(r.get("email_status")),
             csv_safe(r.get("Status")),
             csv_safe(r.get("Rejection Reason"))
