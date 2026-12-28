@@ -4,4 +4,7 @@ gspread
 oauth2client
 requests
 Pillow
+pillow-heif
 cloudinary
+opencv-python-headless
+numpy
