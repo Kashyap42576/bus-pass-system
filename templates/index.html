@@ -10,6 +10,14 @@
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="shortcut icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='favicon.png') }}">
+    <!-- Suppress automatic PWA install popup as early as possible -->
+    <script>
+        window.__deferredInstallPrompt = null;
+        window.addEventListener('beforeinstallprompt', function (e) {
+            e.preventDefault();
+            window.__deferredInstallPrompt = e;
+        });
+    </script>
     <style>
         *, *::before, *::after { box-sizing: border-box; }
 
@@ -81,6 +89,26 @@
         .hero-badge img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; }
         .hero h1 { margin: 0; font-size: 25px; font-weight: 800; letter-spacing: -0.2px; }
         .hero p { margin: 6px 0 0; font-size: 13.5px; color: rgba(255, 255, 255, 0.84); }
+
+        /* Dedicated Install App Button */
+        .install-app-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            margin: 14px auto 0;
+            padding: 8px 16px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.18);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.45);
+            font-size: 12.5px;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.15s ease, transform 0.15s ease;
+        }
+        .install-app-btn:hover { background: rgba(255, 255, 255, 0.28); transform: translateY(-1px); }
+        .install-app-btn.hidden { display: none; }
 
         /* Main Wrapper */
         .main-wrap {
@@ -315,6 +343,7 @@
 
         /* Selected File Pill + Inline Preview */
         .file-meta-wrap { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+        .file-pill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
         .file-pill {
             display: inline-flex;
             align-items: center;
@@ -328,7 +357,7 @@
             font-size: 12px;
             font-weight: 600;
         }
-        .file-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+        .file-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
         .file-pill-size { color: #475569; font-weight: 400; white-space: nowrap; }
         .file-pill-remove {
             background: #fee2e2;
@@ -346,9 +375,20 @@
             flex-shrink: 0;
         }
         .file-pill-remove:hover { background: #fecaca; }
+        .re-crop-btn {
+            background: #e0f2fe;
+            color: var(--navy);
+            border: 1px solid #7dd3fc;
+            border-radius: 999px;
+            padding: 5px 11px;
+            font-size: 11.5px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .re-crop-btn:hover { background: #bae6fd; }
         .inline-img-preview {
             max-width: 140px;
-            max-height: 140px;
+            max-height: 165px;
             border-radius: 8px;
             border: 1px solid #cbd5e1;
             object-fit: cover;
@@ -395,13 +435,13 @@
         .primary-btn:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(0, 43, 91, 0.3); }
         .primary-btn:disabled, .secondary-btn:disabled { opacity: 0.65; cursor: not-allowed; transform: none; box-shadow: none; }
 
-        /* Live Preview Modal */
+        /* Modals (Preview, Install Guide, Cropper) */
         .preview-modal {
             display: none;
             position: fixed;
             inset: 0;
             z-index: 9998;
-            background: rgba(0, 20, 40, 0.8);
+            background: rgba(0, 20, 40, 0.82);
             padding: 16px;
             align-items: center;
             justify-content: center;
@@ -412,7 +452,7 @@
             border-radius: 14px;
             max-width: 520px;
             width: 100%;
-            padding: 16px;
+            padding: 18px;
             text-align: center;
             box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
             max-height: 92vh;
@@ -421,6 +461,74 @@
         .preview-modal-card h3 { margin: 0 0 6px; color: var(--navy); font-size: 17px; }
         .preview-modal-card p { margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
         .preview-modal-card img { width: 100%; border-radius: 8px; border: 1px solid #cbd5e1; }
+
+        /* In-Page Passenger Photo Cropper */
+        .crop-stage {
+            position: relative;
+            width: 280px;
+            height: 349px;
+            max-width: 100%;
+            margin: 0 auto 14px;
+            background: #0f172a;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 2px solid var(--navy);
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+            touch-action: none;
+            cursor: grab;
+        }
+        .crop-stage:active { cursor: grabbing; }
+        .crop-stage canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .crop-guide-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            border: 2px dashed rgba(255, 255, 255, 0.55);
+            border-radius: 8px;
+            box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.04);
+        }
+        .crop-controls {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 0 auto 14px;
+            max-width: 280px;
+        }
+        .crop-controls span { font-size: 12px; font-weight: 700; color: #334155; white-space: nowrap; }
+        .crop-controls input[type="range"] {
+            flex: 1;
+            padding: 0;
+            height: 6px;
+            accent-color: var(--teal);
+            background: transparent;
+            border: none;
+        }
+        .crop-btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+        /* Install Guide Sections */
+        .install-section {
+            text-align: left;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 12px 14px;
+            margin-top: 10px;
+        }
+        .install-section h4 {
+            margin: 0 0 6px;
+            font-size: 13.5px;
+            color: var(--navy);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .install-section ol { margin: 0; padding-left: 18px; font-size: 12.5px; color: #334155; }
+        .install-section li { margin-bottom: 5px; }
+        .install-section li:last-child { margin-bottom: 0; }
 
         /* Flash Messages */
         .flash-msg {
@@ -518,7 +626,7 @@
             color: #0369a1;
         }
 
-        /* Brightness Prompt */
+        /* Brightness Prompt on Card */
         .brightness-tip {
             margin: 8px 0 4px;
             padding: 7px 10px;
@@ -662,18 +770,24 @@
             gap: 12px;
         }
         .fullscreen-pass-overlay.active { display: flex; }
-        .fullscreen-brightness-pill {
-            background: rgba(254, 240, 138, 0.16);
-            color: #fef08a;
-            border: 1px solid rgba(254, 240, 138, 0.4);
-            padding: 6px 14px;
-            border-radius: 999px;
-            font-size: 12px;
-            font-weight: 700;
+        .fullscreen-live-clock {
+            display: inline-flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            background: rgba(255, 255, 255, 0.12);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            padding: 8px 20px;
+            border-radius: 16px;
+            text-align: center;
         }
+        .fullscreen-live-clock-row { display: inline-flex; align-items: center; gap: 8px; }
+        .fullscreen-live-clock .live-clock-time { font-size: 17px; letter-spacing: 1.2px; margin: 0; }
+        .fullscreen-live-clock .live-clock-date { font-size: 12px; opacity: 0.88; letter-spacing: 0.3px; }
         .fullscreen-pass-overlay img {
             max-width: 100%;
-            max-height: 76vh;
+            max-height: 74vh;
             object-fit: contain;
             border-radius: 10px;
             box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
@@ -716,6 +830,9 @@
             </div>
             <h1>Temporary Bus Pass Portal</h1>
             <p>Apply online, preview your pass, track approval status, and show your live pass to the conductor.</p>
+            <button type="button" id="install-app-btn" class="install-app-btn">
+                ⬇ Install App
+            </button>
         </div>
     </header>
 
@@ -885,7 +1002,7 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="passenger_photo_input">Passenger Photo (JPG, PNG, WEBP, HEIC)</label>
+                    <label for="passenger_photo_input">Passenger Photo (JPG, PNG, WEBP, HEIC) — Crop opens automatically</label>
                     <input type="file" id="passenger_photo_input" name="passenger_photo" accept="image/*,.heic,.heif" required>
                 </div>
 
@@ -1029,6 +1146,27 @@
         <p class="portal-footer">Parul University Transport Cell • Temporary Bus Pass System</p>
     </main>
 
+    <!-- In-Page Passenger Photo Cropper Modal -->
+    <div id="crop-modal" class="preview-modal" role="dialog" aria-modal="true" aria-label="Crop Passenger Photo">
+        <div class="preview-modal-card" style="max-width:360px;">
+            <h3>Crop Passenger Photo</h3>
+            <p>Drag to position your face and use the slider to zoom (exact pass photo ratio).</p>
+            <div class="crop-stage" id="crop-stage">
+                <canvas id="crop-canvas" width="560" height="698"></canvas>
+                <div class="crop-guide-overlay"></div>
+            </div>
+            <div class="crop-controls">
+                <span>Zoom</span>
+                <input type="range" id="crop-zoom" min="1" max="3" step="0.01" value="1">
+                <span id="crop-zoom-val">1.0×</span>
+            </div>
+            <div class="crop-btn-row">
+                <button type="button" id="crop-cancel-btn" class="secondary-btn">Cancel</button>
+                <button type="button" id="crop-save-btn" class="primary-btn">Use Cropped Photo</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Live Pass Preview Modal -->
     <div id="preview-modal" class="preview-modal" role="dialog" aria-modal="true" aria-label="Watermarked Pass Preview">
         <div class="preview-modal-card">
@@ -1039,9 +1177,44 @@
         </div>
     </div>
 
+    <!-- Install App Instructions Modal (Android & iOS) -->
+    <div id="install-guide-modal" class="preview-modal" role="dialog" aria-modal="true" aria-label="Install App Instructions">
+        <div class="preview-modal-card">
+            <h3>Install PU Bus Pass App</h3>
+            <p>Add this portal to your home screen for one-tap access.</p>
+
+            <div class="install-section">
+                <h4>📱 Android (Chrome / Edge)</h4>
+                <ol>
+                    <li>Tap the <strong>⋮ Menu</strong> icon in the top-right corner of your browser.</li>
+                    <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+                    <li>Tap <strong>Install</strong> / <strong>Add</strong> to confirm.</li>
+                </ol>
+            </div>
+
+            <div class="install-section">
+                <h4>🍎 iPhone / iPad (Safari)</h4>
+                <ol>
+                    <li>Open this page in <strong>Safari</strong>.</li>
+                    <li>Tap the <strong>Share</strong> icon (square with upward arrow) at the bottom.</li>
+                    <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+                    <li>Tap <strong>Add</strong> in the top-right corner.</li>
+                </ol>
+            </div>
+
+            <button type="button" id="close-install-guide-btn" class="primary-btn" style="margin-top:14px;">Got it</button>
+        </div>
+    </div>
+
     <!-- Full-Screen Conductor Pass Overlay -->
     <div id="fullscreen-pass-overlay" class="fullscreen-pass-overlay" role="dialog" aria-modal="true" aria-label="Full-Screen Bus Pass">
-        <div class="fullscreen-brightness-pill">☀ Please raise screen brightness for quick verification</div>
+        <div class="fullscreen-live-clock">
+            <div class="fullscreen-live-clock-row">
+                <span class="live-dot"></span>
+                <span class="live-clock-time">--:--:-- --</span>
+            </div>
+            <div class="live-clock-date">Loading date...</div>
+        </div>
         <img id="fullscreen-pass-img" src="" alt="Full-Screen Live Bus Pass">
         <button type="button" class="fullscreen-pass-close" id="close-fullscreen-pass">✕ Close Full-Screen</button>
     </div>
@@ -1388,7 +1561,165 @@
             });
         })();
 
-        // --- Selected File Pill with × Remove Button + Inline Preview ---
+        // --- In-Page Passenger Photo Cropper (Exact 280x349 Pass Ratio, Zero Dependencies) ---
+        window.__passengerCropper = (function () {
+            const photoInput = document.getElementById('passenger_photo_input');
+            const modal = document.getElementById('crop-modal');
+            const stage = document.getElementById('crop-stage');
+            const canvas = document.getElementById('crop-canvas');
+            const zoomSlider = document.getElementById('crop-zoom');
+            const zoomVal = document.getElementById('crop-zoom-val');
+            const saveBtn = document.getElementById('crop-save-btn');
+            const cancelBtn = document.getElementById('crop-cancel-btn');
+            if (!photoInput || !modal || !canvas || !zoomSlider) return null;
+
+            const ctx = canvas.getContext('2d');
+            const TARGET_W = canvas.width;   // 560 (2x 280)
+            const TARGET_H = canvas.height;  // 698 (2x 349)
+
+            let originalFile = null;
+            let loadedImg = null;
+            let baseScale = 1;
+            let zoom = 1;
+            let offsetX = 0;
+            let offsetY = 0;
+            let dragging = false;
+            let lastX = 0;
+            let lastY = 0;
+            let skipNextChange = false;
+
+            function clampOffsets() {
+                if (!loadedImg) return;
+                const drawW = loadedImg.width * baseScale * zoom;
+                const drawH = loadedImg.height * baseScale * zoom;
+                const maxX = Math.max(0, (drawW - TARGET_W) / 2);
+                const maxY = Math.max(0, (drawH - TARGET_H) / 2);
+                offsetX = Math.max(-maxX, Math.min(maxX, offsetX));
+                offsetY = Math.max(-maxY, Math.min(maxY, offsetY));
+            }
+
+            function draw() {
+                ctx.clearRect(0, 0, TARGET_W, TARGET_H);
+                if (!loadedImg) return;
+                clampOffsets();
+                const drawW = loadedImg.width * baseScale * zoom;
+                const drawH = loadedImg.height * baseScale * zoom;
+                const x = (TARGET_W - drawW) / 2 + offsetX;
+                const y = (TARGET_H - drawH) / 2 + offsetY;
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, TARGET_W, TARGET_H);
+                ctx.drawImage(loadedImg, x, y, drawW, drawH);
+            }
+
+            function openWithFile(file) {
+                if (!file) return;
+                const lower = file.name.toLowerCase();
+                if (lower.endsWith('.heic') || lower.endsWith('.heif')) return;
+                if (!file.type.startsWith('image/')) return;
+
+                originalFile = file;
+                const objUrl = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    URL.revokeObjectURL(objUrl);
+                    loadedImg = img;
+                    baseScale = Math.max(TARGET_W / img.width, TARGET_H / img.height);
+                    zoom = 1;
+                    offsetX = 0;
+                    offsetY = 0;
+                    zoomSlider.value = '1';
+                    zoomVal.textContent = '1.0×';
+                    draw();
+                    modal.classList.add('open');
+                    document.body.style.overflow = 'hidden';
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(objUrl);
+                };
+                img.src = objUrl;
+            }
+
+            function closeModal() {
+                modal.classList.remove('open');
+                document.body.style.overflow = '';
+            }
+
+            // Mouse & touch drag (unified pointer events)
+            function startDrag(clientX, clientY) {
+                dragging = true;
+                lastX = clientX;
+                lastY = clientY;
+            }
+            function moveDrag(clientX, clientY) {
+                if (!dragging || !loadedImg) return;
+                const rect = canvas.getBoundingClientRect();
+                const scaleFactor = TARGET_W / Math.max(1, rect.width);
+                offsetX += (clientX - lastX) * scaleFactor;
+                offsetY += (clientY - lastY) * scaleFactor;
+                lastX = clientX;
+                lastY = clientY;
+                draw();
+            }
+            function endDrag() { dragging = false; }
+
+            stage.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                stage.setPointerCapture(e.pointerId);
+                startDrag(e.clientX, e.clientY);
+            });
+            stage.addEventListener('pointermove', (e) => moveDrag(e.clientX, e.clientY));
+            stage.addEventListener('pointerup', endDrag);
+            stage.addEventListener('pointercancel', endDrag);
+
+            zoomSlider.addEventListener('input', () => {
+                zoom = parseFloat(zoomSlider.value) || 1;
+                zoomVal.textContent = `${zoom.toFixed(1)}×`;
+                draw();
+            });
+
+            saveBtn.addEventListener('click', () => {
+                if (!loadedImg) return;
+                canvas.toBlob((blob) => {
+                    if (!blob) return;
+                    const baseName = (originalFile && originalFile.name ? originalFile.name.replace(/\.[^.]+$/, '') : 'passenger_photo');
+                    const croppedFile = new File([blob], `${baseName}_cropped.jpg`, { type: 'image/jpeg' });
+                    try {
+                        const dt = new DataTransfer();
+                        dt.items.add(croppedFile);
+                        skipNextChange = true;
+                        photoInput.files = dt.files;
+                        photoInput.dispatchEvent(new Event('change', { bubbles: true }));
+                    } catch (_) {
+                        // Browser without DataTransfer constructor keeps original file
+                    }
+                    closeModal();
+                }, 'image/jpeg', 0.92);
+            });
+
+            cancelBtn.addEventListener('click', () => closeModal());
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) closeModal();
+            });
+
+            photoInput.addEventListener('change', () => {
+                if (skipNextChange) {
+                    skipNextChange = false;
+                    return;
+                }
+                const f = photoInput.files && photoInput.files[0];
+                if (f) openWithFile(f);
+            });
+
+            return {
+                reopen: () => {
+                    const f = originalFile || (photoInput.files && photoInput.files[0]);
+                    if (f) openWithFile(f);
+                },
+                clearOriginal: () => { originalFile = null; loadedImg = null; }
+            };
+        })();
+
+        // --- Selected File Pill with × Remove Button + Re-Crop + Inline Preview ---
         (function () {
             function formatBytes(bytes) {
                 if (!bytes) return '0 B';
@@ -1407,6 +1738,9 @@
                     const file = input.files && input.files[0];
                     if (!file) return;
 
+                    const row = document.createElement('div');
+                    row.className = 'file-pill-row';
+
                     const pill = document.createElement('span');
                     pill.className = 'file-pill';
                     const name = document.createElement('span');
@@ -1424,16 +1758,32 @@
                     removeBtn.addEventListener('click', () => {
                         input.value = '';
                         metaWrap.innerHTML = '';
+                        if (input.id === 'passenger_photo_input' && window.__passengerCropper) {
+                            window.__passengerCropper.clearOriginal();
+                        }
                         input.dispatchEvent(new Event('change', { bubbles: true }));
                     });
                     pill.append(name, size, removeBtn);
-                    metaWrap.appendChild(pill);
+                    row.appendChild(pill);
 
                     const lowerName = file.name.toLowerCase();
-                    if (lowerName.endsWith('.heic') || lowerName.endsWith('.heif')) {
+                    const isHeic = lowerName.endsWith('.heic') || lowerName.endsWith('.heif');
+
+                    if (input.id === 'passenger_photo_input' && !isHeic && file.type.startsWith('image/') && window.__passengerCropper) {
+                        const cropBtn = document.createElement('button');
+                        cropBtn.type = 'button';
+                        cropBtn.className = 're-crop-btn';
+                        cropBtn.textContent = '✂ Re-crop';
+                        cropBtn.addEventListener('click', () => window.__passengerCropper.reopen());
+                        row.appendChild(cropBtn);
+                    }
+
+                    metaWrap.appendChild(row);
+
+                    if (isHeic) {
                         const note = document.createElement('span');
                         note.className = 'heic-note';
-                        note.textContent = 'HEIC photo selected — it will be auto-converted to JPG on preview & submit.';
+                        note.textContent = 'HEIC photo selected — it will be auto-converted & face-cropped on preview & submit.';
                         metaWrap.appendChild(note);
                     } else if (file.type.startsWith('image/')) {
                         const img = document.createElement('img');
@@ -1662,6 +2012,47 @@
 
             passWrappers.forEach(w => w.addEventListener('click', () => setPassBlur(false)));
         }
+
+        // --- Dedicated PWA Install Button (Automatic Popup Already Blocked in <head>) ---
+        (function () {
+            const installBtn = document.getElementById('install-app-btn');
+            const guideModal = document.getElementById('install-guide-modal');
+            const closeGuideBtn = document.getElementById('close-install-guide-btn');
+            if (!installBtn) return;
+
+            const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            if (isStandalone) {
+                installBtn.classList.add('hidden');
+                return;
+            }
+
+            installBtn.addEventListener('click', async () => {
+                const promptEvent = window.__deferredInstallPrompt;
+                if (promptEvent) {
+                    promptEvent.prompt();
+                    try {
+                        const { outcome } = await promptEvent.userChoice;
+                        if (outcome === 'accepted') installBtn.classList.add('hidden');
+                    } finally {
+                        window.__deferredInstallPrompt = null;
+                    }
+                } else if (guideModal) {
+                    guideModal.classList.add('open');
+                }
+            });
+
+            window.addEventListener('appinstalled', () => {
+                window.__deferredInstallPrompt = null;
+                installBtn.classList.add('hidden');
+            });
+
+            if (closeGuideBtn && guideModal) {
+                closeGuideBtn.addEventListener('click', () => guideModal.classList.remove('open'));
+                guideModal.addEventListener('click', (e) => {
+                    if (e.target === guideModal) guideModal.classList.remove('open');
+                });
+            }
+        })();
     </script>
 </body>
 </html>
