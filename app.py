@@ -154,7 +154,7 @@ BLOCKED_CACHE = {"enrollments": set(), "phones": set(), "fetched_at": 0.0}
 CACHE_LOCK = threading.Lock()
 
 # --- VALIDATION PATTERNS & OPTIONS ---
-ENROLLMENT_REGEX = re.compile(r"^(?:\d{13}|26(?:UG|PG)\d{6})$")
+ENROLLMENT_REGEX = re.compile(r"^(?:\d{5}|\d{13}|26(?:UG|PG)\d{6})$")
 UTR_REGEX = re.compile(r"^[A-Z0-9][A-Z0-9\-_]{5,39}$")
 DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -860,7 +860,6 @@ def extract_cloudinary_public_id(url, resource_type="image"):
 
 # --- IMAGE ORIENTATION, HEIC SUPPORT, FACE-CENTERED CROP & WATERMARK ---
 def open_oriented_rgb(img_source):
-    """Opens JPG/PNG/WEBP/HEIC/HEIF safely and applies EXIF orientation."""
     img = Image.open(img_source)
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
@@ -872,7 +871,6 @@ def open_oriented_rgb(img_source):
 
 
 def compress_image(upload_file, max_size=(1024, 1024), quality=72):
-    """Converts any uploaded image (including .heic/.heif) to upright JPEG."""
     try:
         upload_file.seek(0)
         img = open_oriented_rgb(upload_file)
@@ -888,7 +886,6 @@ def compress_image(upload_file, max_size=(1024, 1024), quality=72):
 
 
 def smart_face_crop(pil_img, target_w, target_h):
-    """Centers the crop on the detected face (if OpenCV is available); falls back to upper-center."""
     pil_img = ImageOps.exif_transpose(pil_img).convert("RGB")
     centering = (0.5, 0.30)
 
@@ -909,7 +906,6 @@ def smart_face_crop(pil_img, target_w, target_h):
 
 
 def apply_diagonal_watermark(base_img, text):
-    """Bakes a repeating semi-transparent diagonal watermark onto the pass JPEG."""
     try:
         overlay = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
         wm_layer = Image.new("RGBA", (base_img.width * 2, base_img.height * 2), (0, 0, 0, 0))
@@ -939,7 +935,6 @@ def apply_diagonal_watermark(base_img, text):
 
 
 def generate_pass_image(record, photo_bytes=None, preview_mode=False):
-    """Renders details onto temporary-bus-pass-final.png with face-crop and baked watermark."""
     if not os.path.exists(PASS_TEMPLATE_PATH):
         available = sorted(os.listdir(BASE_DIR))
         raise FileNotFoundError(
@@ -1149,7 +1144,6 @@ def pwa_manifest():
 
 @app.route("/preview_pass", methods=["POST"])
 def preview_pass():
-    """Returns a watermarked JPEG live preview of the student's bus pass before submission."""
     from_dest_type = request.form.get("from_dest_type", "").strip()
     to_dest_type = request.form.get("to_dest_type", "").strip()
     from_city = request.form.get("from_city", "").strip()
@@ -1200,7 +1194,7 @@ def index():
         if not search_email or not search_enrollment:
             lookup_error = "Please enter both your University Email and Enrollment ID to check status."
         elif not ENROLLMENT_REGEX.fullmatch(search_enrollment):
-            lookup_error = "Invalid Enrollment ID format. Use 13 digits, or 26UG/26PG followed by 6 digits."
+            lookup_error = "Invalid Enrollment ID format. Use 5 digits, 13 digits, or 26UG/26PG followed by 6 digits."
         elif SHEET:
             try:
                 _, all_records = get_sheet_data()
@@ -1286,7 +1280,7 @@ def submit_form():
     travels = "1"
 
     if not ENROLLMENT_REGEX.fullmatch(enrollment):
-        flash("Invalid Enrollment ID. Enter a 13-digit number, or 26UG/26PG followed by 6 digits.", "error")
+        flash("Invalid Enrollment ID. Enter a 5-digit number, 13-digit number, or 26UG/26PG followed by 6 digits.", "error")
         return redirect(url_for("index"))
 
     if not EMAIL_REGEX.fullmatch(email):
